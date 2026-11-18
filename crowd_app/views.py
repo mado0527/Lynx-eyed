@@ -192,8 +192,9 @@ def home(request):
                        .order_by('-recorded_at', '-log_id')[:5])
         history.reverse()
         if latest is not None:
-            occupancy = calculate_crowd_rate(latest.user_count, selected.capacity)
             is_previous_day = timezone.localdate(latest.recorded_at) != today
+            if not is_previous_day:
+                occupancy = calculate_crowd_rate(latest.user_count, selected.capacity)
             if is_previous_day:
                 crowd_label = '本日は未計測'
             elif occupancy is None:

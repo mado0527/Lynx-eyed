@@ -108,7 +108,8 @@ class HomeTests(TestCase):
         self.record(location, 8, at)
         latest = self.record(location, 12, at)
         self.record(location, 1, at.replace(day=1))
-        response = self.client.get('/')
+        with patch('crowd_app.views.timezone.now', return_value=at + timedelta(seconds=1)):
+            response = self.client.get('/')
         self.assertEqual(response.context['latest'], latest)
         self.assertEqual(response.context['occupancy'], Decimal('30.0'))
         self.assertEqual(response.context['latest'].recorded_at, at)
@@ -179,17 +180,30 @@ class HomeTests(TestCase):
                 self.assertEqual(list(CrowdLog.objects.order_by('pk').values()), before)
 
     def test_previous_day_record_is_neutral_and_keeps_measured_time(self):
-        location = self.make_location()
+        location = self.make_location(capacity=41)
         now = datetime(2026, 11, 10, 3, tzinfo=datetime_timezone.utc)
-        record = self.record(location, 0, now - timedelta(days=1))
-        with patch('crowd_app.views.timezone.now', return_value=now):
-            response = self.client.get('/', {'location': location.pk})
-        self.assertEqual(response.context['latest'], record)
-        self.assertEqual(response.context['crowd_state'], 'unknown')
-        self.assertTrue(response.context['is_previous_day'])
-        self.assertContains(response, '本日は未計測')
-        self.assertEqual(response.context['latest'].recorded_at, record.recorded_at)
-        self.assertNotContains(response, '空いています')
+        for source in ('camera', 'dummy', 'unknown'):
+            with self.subTest(source=source):
+                record = CrowdLog.objects.create(location=location, user_count=20, source=source,
+                                                  recorded_at=now - timedelta(days=1))
+                before = list(CrowdLog.objects.order_by('pk').values())
+                with patch('crowd_app.views.timezone.now', return_value=now):
+                    response = self.client.get('/', {'location': location.pk})
+                self.assertEqual(response.context['latest'], record)
+                self.assertEqual(response.context['crowd_state'], 'unknown')
+                self.assertIsNone(response.context['occupancy'])
+                self.assertTrue(response.context['is_previous_day'])
+                self.assertContains(response, '本日は未計測')
+                self.assertContains(response, '本日の計測データがありません。')
+                self.assertContains(response, '>2026/11/09 12:00:00</time>（日本時間）')
+                self.assertNotContains(response, 'class="percentage"')
+                self.assertNotContains(response, 'class="people"')
+                self.assertNotContains(response, '48.8')
+                self.assertNotContains(response, '20人')
+                self.assertNotContains(response, '前回の人数を表示しています')
+                self.assertNotContains(response, '表示中の人数はテストデータです。')
+                self.assertNotContains(response, '空いています')
+                self.assertEqual(list(CrowdLog.objects.order_by('pk').values()), before)
 
     def test_unmeasured_status_and_dummy_notice_are_distinct(self):
         location = self.make_location()

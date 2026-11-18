@@ -179,6 +179,20 @@ DB保存時のログは `.camera-runtime\logs\recording-*.log` に出力され�
 
 ## 詳細手順
 
+### 1フレームと5秒中央値を比較する（録画・DB保存なし）
+
+同じ録画の各5秒区間について、最初の1フレームと最大10フレームの中央値を比較します。
+動画パスは実際のファイル名へ置き換えてください。
+
+```powershell
+.\.venv\Scripts\python.exe tools\compare_camera_counts.py --video ".camera-runtime\videos\232-review.mp4" --max-windows 12
+```
+
+結果フォルダの `truth-template.csv` に目視で確認した実人数を記入し、推論なしで再集計できます。
+実人数が未記入なら誤差を0として扱わず、未評価にします。
+運用中のカメラ処理・MySQLは変更しません。実時間の5秒待機や通信の遅延は別の検証です。
+詳しくは [1フレームと5秒中央値の比較](camera-count-comparison.md) を参照してください。
+
 - [映像取得・人数検知](camera-preview.md)
 - [DB保存](camera-recording.md)
 - [マスキング](camera-masking.md)

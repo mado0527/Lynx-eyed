@@ -53,3 +53,31 @@ class AsyncPageTests(TestCase):
         realtime = self.client.get('/', {'location': self.location.pk, 'realtime': '1'})
         self.assertContains(realtime, 'data-live-interval="2"')
         self.assertNotContains(realtime, 'http-equiv="refresh"')
+
+    def test_midnight_hides_previous_values_and_new_camera_zero_restores_display(self):
+        CrowdLog.objects.create(location=self.location, source='camera', user_count=20,
+            recorded_at=datetime(2026, 11, 13, 23, 59, 50, tzinfo=self.zone))
+        with patch('crowd_app.views.timezone.now', return_value=datetime(2026, 11, 13, 23, 59, 55, tzinfo=self.zone)):
+            before = self.client.get('/', {'location': self.location.pk}, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertContains(before, '48.8')
+        self.assertContains(before, '20人')
+        unchanged = list(CrowdLog.objects.values())
+        with patch('crowd_app.views.timezone.now', return_value=datetime(2026, 11, 14, 0, 0, tzinfo=self.zone)):
+            after = self.client.get('/', {'location': self.location.pk}, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertContains(after, 'data-live-fragment="home-occupancy"')
+        self.assertContains(after, 'crowd-state-unknown')
+        self.assertContains(after, '本日は未計測')
+        self.assertIsNone(after.context['occupancy'])
+        self.assertNotContains(after, '48.8')
+        self.assertNotContains(after, 'class="percentage"')
+        self.assertNotContains(after, 'class="people"')
+        self.assertEqual(list(CrowdLog.objects.values()), unchanged)
+        CrowdLog.objects.create(location=self.location, source='camera', user_count=0,
+            recorded_at=datetime(2026, 11, 14, 0, 0, 5, tzinfo=self.zone))
+        with patch('crowd_app.views.timezone.now', return_value=datetime(2026, 11, 14, 0, 0, 6, tzinfo=self.zone)):
+            measured = self.client.get('/', {'location': self.location.pk}, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(measured.context['occupancy'], 0)
+        self.assertContains(measured, 'class="percentage"')
+        self.assertContains(measured, 'class="people"')
+        self.assertContains(measured, '0人')
+        self.assertNotContains(measured, '本日は未計測')
