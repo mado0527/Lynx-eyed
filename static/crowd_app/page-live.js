@@ -79,5 +79,12 @@
   });
   window.addEventListener('online', () => update(false));
   const seconds = Number(root.dataset.liveInterval);
-  if (seconds > 0) setInterval(() => update(false), seconds * 1000);
+  if (seconds > 0) {
+    setInterval(() => update(false), seconds * 1000);
+    const label = root.querySelector('[data-live-interval-label]');
+    if (label) {
+      label.textContent = `${seconds}秒ごとに自動更新`;
+      label.hidden = false;
+    }
+  }
 })();

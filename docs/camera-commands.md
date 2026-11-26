@@ -179,6 +179,26 @@ DB保存時のログは `.camera-runtime\logs\recording-*.log` に出力され�
 
 ## 詳細手順
 
+### レビュー用：マスクなしで5秒間の中央値を使う
+
+レビューではカメラ映像全体を対象に人数を計測します。以下の2つのコマンドはどちらもマスクなしで、そのまま実行できます。`--measurement-window 5` を付けると、約5秒間に運用PCが処理できたフレームから代表人数を決めます。省略すると従来の1フレーム方式です。
+
+まずDB保存なしで試します。次の例は5秒間計測し、終了から10秒待って次の計測を始めます。
+
+```powershell
+.\.venv\Scripts\python.exe tools\camera_preview.py --source "http://192.168.0.151:8080/?action=stream" --timeout 30 --measurement-window 5 --interval 10
+```
+
+`Measurement: valid=5 elapsed=5.01s min=6 median=6 max=7 adopted=6` なら、有効5枚の代表人数は6人です。成功した0人も含め、中央値が6.5なら7人を採用します。取得・推論に失敗したフレームは除外し、有効3枚未満の回は `adopted=missing` と表示して保存を見送ります。期限までに始めた最後の推論は完了を待つため、所要時間は5秒を超える場合があります。
+
+確認後はプレビューをQで停止します。教室232の場所IDが1の運用PCで、計測終了・保存完了から60秒待つ場合は次を実行します。
+
+```powershell
+.\.venv\Scripts\python.exe tools\camera_preview.py --source "http://192.168.0.151:8080/?action=stream" --timeout 30 --measurement-window 5 --interval 60 --save-db --location-id 1
+```
+
+保存は有効な計測1回につき1件で、計測日時は最後に推論が成功したフレームをPCが取得した時刻です。`--interval` の既定値は300秒です。ブラウザー側の自動更新間隔は別の設定です。
+
 ### 1フレームと5秒中央値を比較する（録画・DB保存なし）
 
 同じ録画の各5秒区間について、最初の1フレームと最大10フレームの中央値を比較します。

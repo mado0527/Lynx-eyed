@@ -1,6 +1,7 @@
 """Camera preview; DB writes require --save-db and an explicit --location-id."""
 import argparse
 import logging
+import math
 import os
 from pathlib import Path
 import sys
@@ -37,12 +38,19 @@ def parse_args():
     parser.add_argument('--output-dir', type=Path, default=ROOT / '.camera-runtime' / 'captures')
     parser.add_argument('--save-db', action='store_true', help='Explicitly enable MySQL recording')
     parser.add_argument('--location-id', type=int, help='Required DB destination when save-db is enabled')
-    parser.add_argument('--interval', type=float, default=300, help='Measurement/save interval in seconds (DB mode)')
+    parser.add_argument('--interval', type=float, default=300, help='Seconds after a measurement before the next (DB or window mode)')
+    parser.add_argument('--measurement-window', type=float, metavar='SECONDS',
+                        help='Use the median of at least 3 fresh detections over this many seconds (default: single frame)')
     parser.add_argument('--max-records', type=int, default=0, help='Stop after N DB records, 0 means continuous')
     parser.add_argument('--imgsz', type=int, default=640)
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--model', type=Path, default=ROOT / '.camera-runtime' / 'models' / 'yolo11n.pt')
     args = parser.parse_args()
+    if args.measurement_window is not None:
+        if not math.isfinite(args.measurement_window) or args.measurement_window <= 0:
+            parser.error('--measurement-window must be finite and positive')
+        if args.image or args.capture_only or args.compare_mask or args.select_mask:
+            parser.error('--measurement-window requires stream detection; use --mask-config to apply a mask')
     if args.confirm_mask_in_terminal and not args.select_mask:
         parser.error('--confirm-mask-in-terminal requires --select-mask')
     if args.image and args.save_db:
@@ -53,7 +61,7 @@ def parse_args():
         parser.error('--compare-mask requires --mask-config and detection mode')
     if args.select_mask and (args.headless or args.mask_config):
         parser.error('--select-mask requires a GUI and cannot be combined with --mask-config')
-    if args.interval <= 0 or args.max_records < 0:
+    if not math.isfinite(args.interval) or args.interval <= 0 or args.max_records < 0:
         parser.error('interval must be positive; max-records must be nonnegative')
     if args.save_db and (args.location_id is None or args.location_id <= 0 or args.capture_only):
         parser.error('--save-db requires a positive --location-id and detection mode')
@@ -137,6 +145,7 @@ def run(args):
 
 def _run(args):
     import cv2
+    from tools.camera_window import LatestFrames, predict_people, run_windows, save_count
     compare = getattr(args, 'compare_mask', False)
     selection = getattr(args, 'select_mask', None)
     image_path = getattr(args, 'image', None)
@@ -161,6 +170,7 @@ def _run(args):
     ])
     status = 'DB ENABLED' if recorder else 'NO DB SAVE'
     window = f'Lynx-eyed | Person preview | {status} | Q / Esc to stop'
+    reader = None
     try:
         if not capture.isOpened():
             logging.error('%s: Input open failed. No count produced; nothing saved.', COMMUNICATION_ERROR_MESSAGE)
@@ -189,6 +199,16 @@ def _run(args):
         mask_label = 'Masked' if mask['rectangles'] else 'No masking'
         logging.info('Exclusion rectangles=%d; coordinates are not automatically chosen', len(mask['rectangles']))
         measured_at = datetime.now(timezone.utc)
+        if getattr(args, 'measurement_window', None):
+            playback_fps = None
+            if '://' not in args.source and Path(args.source).is_file():
+                playback_fps = capture.get(cv2.CAP_PROP_FPS)
+                if not math.isfinite(playback_fps) or playback_fps <= 0:
+                    logging.error('Cannot pace this recording: missing frame rate.')
+                    return 1
+            reader = LatestFrames(capture, playback_fps)
+            if not playback_fps:
+                reader.thread.start()  # Drain the live stream even while YOLO loads.
         model = None
         if not args.capture_only:
             if not args.model.is_file():
@@ -207,6 +227,12 @@ def _run(args):
         snapshots = ChangeSnapshots(args) if args.save_changes and model is not None and not compare else None
         evidence = ComparisonEvidence(args, mask) if compare else None
         logging.info('Detection settings: confidence=%s NMS IoU=%s', args.conf, args.iou)
+        if reader is not None:
+            logging.info('Measurement window=%ss interval=%ss; minimum 3 valid frames | %s | %s',
+                         args.measurement_window, args.interval, mask_label, status)
+            if reader.playback_fps:
+                reader.thread.start()
+            return run_windows(args, reader, model, mask, recorder, snapshots, window, status)
         next_measurement = 0
         count = None
         while True:
@@ -215,17 +241,12 @@ def _run(args):
                 text = f'Capture OK | {mask_label} | NO DB SAVE'
             elif recorder is None or time.monotonic() >= next_measurement:
                 masked = apply_mask(frame, mask)
-                before = model.predict(frame.copy(), classes=[0], conf=args.conf, iou=args.iou,
-                                       imgsz=args.imgsz, device=args.device, verbose=False, save=False)[0] if compare else None
-                result = model.predict(masked, classes=[0], conf=args.conf, iou=args.iou, imgsz=args.imgsz,
-                                       device=args.device, verbose=False, save=False)[0]
+                before = predict_people(model, frame.copy(), args) if compare else None
+                result = predict_people(model, masked, args)
                 count = len(result.boxes)
                 if recorder is not None:
-                    saved = recorder.save(count, measured_at)
+                    save_count(recorder, count, measured_at)
                     records += 1
-                    logging.info('DB saved: log_id=%d location_id=%d people=%d rate=%s measured_at=%s',
-                                 saved.pk, saved.location_id, count, saved.crowd_rate,
-                                 saved.recorded_at.isoformat())
                     next_measurement = time.monotonic() + args.interval
                 preview = result.plot()
                 if compare:
@@ -267,6 +288,8 @@ def _run(args):
             logging.info('Comparison evidence: %d/%d pairs at %s (NO DB SAVE)', evidence.saved, args.max_images, evidence.directory)
         return 0
     finally:
+        if reader is not None and reader.thread.ident is not None:
+            reader.close()
         capture.release()
         if not args.headless:
             cv2.destroyAllWindows()

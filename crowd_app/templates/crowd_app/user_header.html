@@ -2,7 +2,16 @@
 {% if is_main_menu %}
 <header class="main-menu-header">
 <div class="brand"><h1 class="brand-heading"><img class="brand-logo" src="{% static 'crowd_app/lynx-eyed-logo.png' %}" alt="Lynx-eyed" width="320" height="86"></h1></div>
-<div class="header-refresh"><div class="last-measured" data-live-fragment="last-measured">最終集計日時<br>{% if latest %}{% timezone "Asia/Tokyo" %}<time datetime="{{ latest.recorded_at|date:'c' }}">{{ latest.recorded_at|date:'Y/m/d H:i:s' }}</time>（日本時間）{% endtimezone %}{% else %}未計測{% endif %}</div><button type="submit" form="location-form" class="icon-button" aria-label="更新" title="最新記録に更新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 3M4 15l2 3a7 7 0 0 0 12-1"/></svg><span>更新</span></button></div>
+<div class="header-refresh">
+  <div class="measurement-info">
+    <div class="last-measured" data-live-fragment="last-measured">
+      <span>最終計測日時</span>
+      <span class="measurement-value">{% if latest %}{% timezone "Asia/Tokyo" %}<time datetime="{{ latest.recorded_at|date:'c' }}">{{ latest.recorded_at|date:'Y/m/d H:i:s' }}</time>（日本時間）{% endtimezone %}{% else %}未計測{% endif %}</span>
+    </div>
+    <small data-live-interval-label hidden></small>
+  </div>
+  <button type="submit" form="location-form" class="icon-button" aria-label="更新" title="最新記録に更新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 3M4 15l2 3a7 7 0 0 0 12-1"/></svg><span>更新</span></button>
+</div>
 </header>
 {% else %}
 <header class="public-header">

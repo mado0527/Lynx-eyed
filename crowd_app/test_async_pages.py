@@ -54,6 +54,28 @@ class AsyncPageTests(TestCase):
         self.assertContains(realtime, 'data-live-interval="2"')
         self.assertNotContains(realtime, 'http-equiv="refresh"')
 
+    def test_home_refresh_tracks_measurement_time_when_count_stays_the_same(self):
+        first_time = datetime(2026, 11, 13, 10, tzinfo=self.zone)
+        next_time = first_time.replace(minute=5)
+        params = {'location': self.location.pk}
+        ajax = {'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'}
+        first = CrowdLog.objects.create(location=self.location, recorded_at=first_time,
+                                        user_count=8, source='camera')
+        other = LocationMaster.objects.create(name='別の場所', capacity=41)
+        CrowdLog.objects.create(location=other, recorded_at=next_time, user_count=12)
+
+        for response in (self.client.get('/', params), self.client.get('/', params, **ajax)):
+            self.assertContains(response, '>2026/11/13 10:00:00</time>（日本時間）')
+            self.assertEqual(response.context['history'], [first])
+            self.assertContains(response, 'class="trend-bar"', count=1)
+
+        second = CrowdLog.objects.create(location=self.location, recorded_at=next_time,
+                                         user_count=8, source='camera')
+        response = self.client.get('/', params, **ajax)
+        self.assertContains(response, '>2026/11/13 10:05:00</time>（日本時間）')
+        self.assertEqual(response.context['history'], [first, second])
+        self.assertContains(response, 'class="trend-bar"', count=2)
+
     def test_midnight_hides_previous_values_and_new_camera_zero_restores_display(self):
         CrowdLog.objects.create(location=self.location, source='camera', user_count=20,
             recorded_at=datetime(2026, 11, 13, 23, 59, 50, tzinfo=self.zone))
