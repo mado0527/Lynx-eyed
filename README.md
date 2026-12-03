@@ -23,6 +23,7 @@
 | 人数検出 | YOLO11nによる人物検出・プレビュー・静止画像入力 |
 | マスキング | 選択した長方形を黒塗りし、検出対象から除外 |
 | 計測記録 | 明示的に有効化した場合、標準で5分間隔でDB保存 |
+| カメラ運用ログ | 取得開始・取得失敗・復旧・停止を運用PCに日次保存し、古い世代を自動整理 |
 | トップページ | 場所別の最新人数・混雑率・計測日時・当日分の直近5件の推移（日本時間） |
 | 曜日別グラフ | 当月の保存済み曜日別集計を優先し、なければ直近4・8・12週間の記録から集計 |
 | 混雑予測画面 | 過去の同曜日・時間帯の平均を、直近30分のカメラ実測で補正。5秒ごとに再計算 |
@@ -38,10 +39,12 @@
 | `config/settings.py` | MySQL接続、タイムゾーンなどのDjango設定 |
 | `config/urls.py` | URLと画面処理の対応 |
 | `tools/camera_preview.py` | 映像取得・モデル読み込み・人物検出・プレビュー |
+| `tools/camera_operations.py` | 端末・カメラの運用イベント、日次ログローテーション、再起動後の障害状態 |
 | `tools/camera_masking.py` | 除外領域の選択・JSON保存・黒塗り・比較 |
 | `tools/db_recording.py` | カメラの検出結果をDjango ORMで保存 |
 | `tools/compare_detections.py` | 検出条件の比較 |
 | `tools/compare_image_models.py` | モデル・画像サイズの比較実験 |
+| `tools/test_camera_operations.py` | 運用ログの状態遷移・ローテーションの模擬テスト |
 | `crowd_app/models.py` | DBテーブル定義・保存時の混雑率計算 |
 | `crowd_app/calculations.py` | 混雑率の共通計算 |
 | `crowd_app/views.py` | 利用者画面のデータ取得・集計 |
@@ -124,6 +127,39 @@ GRANT ALL PRIVILEGES ON lounge_db.* TO 'lynx_dev'@'127.0.0.1';
 
 初回のカメラ用依存パッケージとYOLO11nモデルの準備は、[カメラプレビューの準備](docs/camera-preview.md#準備) を参照してください。
 
+## 端末・カメラの運用ログ
+
+`tools/camera_preview.py` は、映像入力を開くときに運用ログを同時に開始します。ログは既定で運用PC上の `.camera-runtime\logs\camera-operations.log` に保存し、PCの現地時刻で毎日午前0時に切り替えます。ログ行の日時にはUTCオフセット（例：`+0900`）を付けます。入力URLや認証情報は運用ログに書きません。
+
+各行にはイベント名と運用PCのIDを記録します。カメラ関連イベントにはカメラIDも含めます。IDを指定しない場合、運用PC IDはWindowsのコンピューター名、カメラIDは入力元から作る安定した識別子になります。異なるPC・カメラを確実に区別したい場合は、運用中ずっと同じIDを明示してください。
+
+ログ保存数の既定は14世代です。これは**ローテーション済みの日次ログを14ファイル**保持する設定で、書き込み中の現行ファイルを加えると最大15ファイルです。例えば14世代なら、おおむね直近14日分の退避ログと今日のログが残ります。ファイルサイズの上限はなく、各ファイルの容量は記録されたイベント数で変わります。世代数を0にすると、次回のローテーション時に古い退避ログを残しません。
+
+### PowerShellで保存数・保存先を指定する
+
+起動コマンドに引数を付けて変更できます。以下は30世代を保持し、既定以外の保存先に出力する例です。
+
+```powershell
+.\.venv\Scripts\python.exe tools\camera_preview.py --source "http://192.168.0.151:8080/?action=stream" --timeout 30 --save-db --location-id 1 --terminal-id "OPS-PC-01" --camera-id "USB-C270-232" --log-dir "D:\Lynx-eyed-logs" --log-backup-count 30
+```
+
+保存先を指定しない場合は、プロジェクト内の `.camera-runtime\logs` を使います。保存数だけ変える場合は、コマンド末尾に `--log-backup-count 30` のように指定します。
+
+環境変数で設定することもできます。設定は同じPowerShellウィンドウでの起動に適用されます。
+
+```powershell
+$env:LYNX_TERMINAL_ID = "OPS-PC-01"
+$env:LYNX_CAMERA_ID = "USB-C270-232"
+$env:LYNX_CAMERA_LOG_DIR = "D:\Lynx-eyed-logs"
+$env:LYNX_CAMERA_LOG_BACKUP_COUNT = "30"
+```
+
+環境変数は引数を省略した項目の既定値として使います。引数で指定した値は環境変数より優先されます。イベントログには開始、初回映像取得、映像取得失敗、通信エラー、失敗後に新しいフレームを得た復旧、正常停止、Ctrl+Cによる停止を記録します。同じ障害を繰り返し記録せず、人数が0人でもフレームを正常に取得していればカメラは正常として扱います。受信プロセスが切断時に終了した場合は、再起動後に最初の新しいフレームを取得した時点で復旧を記録します。
+
+障害状態を再起動後も追えるようにする小さな `camera-state-*.json` ファイルも同じフォルダーに保存します。自動削除の世代数は日次ログに適用され、これらの状態ファイルには適用されません。DB保存時に作成する既存の `recording-*.log` も別形式で、日次ログの世代数による削除対象外です。
+
+イベント例、実機での切断確認手順、その他のカメラ起動方法は[カメラ起動コマンド](docs/camera-commands.md#エラーログの見方)を参照してください。
+
 ## Web画面
 
 | URL | 内容 | 処理 |
@@ -178,7 +214,7 @@ GRANT ALL PRIVILEGES ON lounge_db.* TO 'lynx_dev'@'127.0.0.1';
 カメラ処理のテスト（カメラ用依存パッケージが必要）：
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest tools.test_camera_preview tools.test_camera_masking
+.\.venv\Scripts\python.exe -m unittest tools.test_camera_preview tools.test_camera_masking tools.test_camera_operations
 ```
 
 検出精度は、これらのテストに加えて実際の映像で検出漏れ・誤検出を目視確認してください。

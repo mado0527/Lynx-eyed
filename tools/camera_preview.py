@@ -4,6 +4,7 @@ import logging
 import os
 from pathlib import Path
 import sys
+import socket
 import time
 import json
 from datetime import datetime, timezone
@@ -16,6 +17,7 @@ os.environ.setdefault('YOLO_CONFIG_DIR', str(CONFIG_DIR))
 sys.path.insert(0, str(ROOT))
 from tools.camera_masking import load_mask, apply_mask, select_mask, comparison_image, ComparisonEvidence
 from crowd_app.communication import COMMUNICATION_ERROR_MESSAGE, is_communication_error
+from tools.camera_operations import CameraOperations, camera_identifier
 
 
 def parse_args():
@@ -25,6 +27,14 @@ def parse_args():
     parser.add_argument('--confirm-mask-in-terminal', action='store_true', help='Confirm selected rectangles in PowerShell instead of using S in the image window')
     parser.add_argument('--compare-mask', action='store_true', help='Compare identical frame before/after masking; local evidence only, NEVER DB')
     parser.add_argument('--source', default='http://192.168.0.151:8080/?action=stream')
+    parser.add_argument('--terminal-id', default=os.getenv('LYNX_TERMINAL_ID') or socket.gethostname(),
+                        help='運用PCの識別子（default: this PC name; env: LYNX_TERMINAL_ID）')
+    parser.add_argument('--camera-id', default=os.getenv('LYNX_CAMERA_ID'),
+                        help='カメラ識別子（未指定時は入力元から秘密を含めず生成; env: LYNX_CAMERA_ID）')
+    parser.add_argument('--log-dir', type=Path, default=Path(os.getenv('LYNX_CAMERA_LOG_DIR', str(ROOT / '.camera-runtime' / 'logs'))),
+                        help='ローカル運用ログの保存先（env: LYNX_CAMERA_LOG_DIR）')
+    parser.add_argument('--log-backup-count', type=int, default=int(os.getenv('LYNX_CAMERA_LOG_BACKUP_COUNT', '14')),
+                        help='日次ログの保存世代数（env: LYNX_CAMERA_LOG_BACKUP_COUNT）')
     parser.add_argument('--image', type=Path, help='Local demo image; process once, NEVER write DB')
     parser.add_argument('--capture-only', action='store_true', help='Verify frame acquisition without loading YOLO')
     parser.add_argument('--headless', action='store_true', help='Verify without opening a preview window')
@@ -61,6 +71,8 @@ def parse_args():
         parser.error('--max-records requires --save-db')
     if args.timeout <= 0 or args.max_frames < 0 or args.imgsz <= 0 or not 0 < args.conf <= 1 or not 0 < args.iou <= 1 or args.max_images < 1:
         parser.error('timeout/imgsz/max-images must be positive, max-frames nonnegative, conf/iou in (0, 1]')
+    if args.log_backup_count < 0:
+        parser.error('--log-backup-count must be nonnegative')
     return args
 
 
@@ -124,18 +136,35 @@ class ChangeSnapshots:
             logging.info('Image limit reached; preview continues without further saves. Existing images retained.')
 
 
-def run(args):
+def run(args, operations=None):
+    operations = operations or getattr(args, 'operations', None)
+    if operations:
+        operations.start()
     try:
-        return _run(args)
+        result = _run(args, operations)
+        if operations:
+            operations.stop('normal' if result == 0 else 'error')
+        return result
+    except KeyboardInterrupt:
+        if operations:
+            operations.stop('manual_interrupt')
+        raise
     except Exception as exc:
+        if operations:
+            if is_communication_error(exc):
+                operations.communication_error(type(exc).__name__)
+            operations.stop('error')
         if not is_communication_error(exc):
             raise
         logging.error('%s (communication failed: %s). No zero-count fallback; stopping.',
                       COMMUNICATION_ERROR_MESSAGE, type(exc).__name__)
         return 1
+    finally:
+        if operations:
+            operations.close()
 
 
-def _run(args):
+def _run(args, operations=None):
     import cv2
     compare = getattr(args, 'compare_mask', False)
     selection = getattr(args, 'select_mask', None)
@@ -155,20 +184,42 @@ def _run(args):
                      recorder.location.pk, recorder.location.name, args.interval)
     timeout_ms = int(args.timeout * 1000)
     logging.info('Opening input (DB writes %s)', 'enabled' if recorder else 'disabled')
-    capture = ImageInput(image_path) if image_path else cv2.VideoCapture(args.source, cv2.CAP_FFMPEG, [
-        cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, timeout_ms,
-        cv2.CAP_PROP_READ_TIMEOUT_MSEC, timeout_ms,
-    ])
+    try:
+        capture = ImageInput(image_path) if image_path else cv2.VideoCapture(args.source, cv2.CAP_FFMPEG, [
+            cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, timeout_ms,
+            cv2.CAP_PROP_READ_TIMEOUT_MSEC, timeout_ms,
+        ])
+    except Exception:
+        if operations:
+            operations.acquisition_failed('input_open_error')
+        raise
     status = 'DB ENABLED' if recorder else 'NO DB SAVE'
     window = f'Lynx-eyed | Person preview | {status} | Q / Esc to stop'
     try:
-        if not capture.isOpened():
+        try:
+            opened = capture.isOpened()
+        except Exception:
+            if operations:
+                operations.acquisition_failed('input_open_check_error')
+            raise
+        if not opened:
+            if operations:
+                operations.acquisition_failed('input_open_failed')
             logging.error('%s: Input open failed. No count produced; nothing saved.', COMMUNICATION_ERROR_MESSAGE)
             return 1
-        ok, frame = capture.read()
+        try:
+            ok, frame = capture.read()
+        except Exception:
+            if operations:
+                operations.acquisition_failed('initial_frame_read_error')
+            raise
         if not ok or frame is None or not frame.size:
+            if operations:
+                operations.acquisition_failed('initial_frame_read_failed')
             logging.error('%s: First frame acquisition failed. Nothing saved.', COMMUNICATION_ERROR_MESSAGE)
             return 1
+        if operations:
+            operations.frame_acquired()
         logging.info('Frame acquired: %dx%d', frame.shape[1], frame.shape[0])
         if selection:
             if Path(selection).exists():
@@ -257,10 +308,19 @@ def _run(args):
                 break
             if args.max_records and records >= args.max_records:
                 break
-            ok, frame = capture.read()
+            try:
+                ok, frame = capture.read()
+            except Exception:
+                if operations:
+                    operations.acquisition_failed('frame_read_error')
+                raise
             if not ok or frame is None or not frame.size:
+                if operations:
+                    operations.acquisition_failed('frame_read_failed')
                 logging.error('%s: Frame read failed; not treated as zero persons. Stopping without saving.', COMMUNICATION_ERROR_MESSAGE)
                 return 1
+            if operations:
+                operations.frame_acquired()
             measured_at = datetime.now(timezone.utc)
         logging.info('Preview finished: %d frames; DB records=%d; snapshot images=%d', frames, records, snapshots.saved if snapshots else 0)
         if evidence:
@@ -276,15 +336,18 @@ if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     try:
         args = parse_args()
+        operations = None if args.image else CameraOperations(
+            args.log_dir, args.terminal_id, camera_identifier(args.source, args.camera_id), args.log_backup_count
+        )
         if args.save_db:
-            log_dir = ROOT / '.camera-runtime' / 'logs'
+            log_dir = args.log_dir
             log_dir.mkdir(parents=True, exist_ok=True)
             log_path = log_dir / ('recording-' + datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:8] + '.log')
             handler = logging.FileHandler(log_path, encoding='utf-8')
             handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
             logging.getLogger().addHandler(handler)
             logging.info('Local recording log: %s', log_path)
-        sys.exit(run(args))
+        sys.exit(run(args, operations))
     except KeyboardInterrupt:
         logging.info('Stopped by Ctrl+C. Previously saved records are retained.')
     except Exception as exc:
