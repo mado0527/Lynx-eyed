@@ -41,22 +41,22 @@ class LocationMaster(models.Model):
 class DeviceInfo(models.Model):
     device_id = models.AutoField(primary_key=True, verbose_name="端末ID")
     name = models.CharField(max_length=100, verbose_name="端末名")
-    cpu_usage = models.FloatField(verbose_name="CPU使用率(%)")
-    storage_usage = models.FloatField(verbose_name="ストレージ使用率(%)")
+    cpu_usage = models.FloatField(null=True, editable=False, verbose_name="CPU使用率(%)")
+    storage_usage = models.FloatField(null=True, editable=False, verbose_name="ストレージ使用率(%)")
     
     NETWORK_CHOICES = (
         (0, '接続'),
         (1, '切断'),
     )
-    network_status = models.IntegerField(choices=NETWORK_CHOICES, verbose_name="ネットワーク状態")
-    checked_at = models.DateTimeField(verbose_name="確認日時")
+    network_status = models.IntegerField(choices=NETWORK_CHOICES, null=True, editable=False, verbose_name="ネットワーク状態")
+    checked_at = models.DateTimeField(null=True, editable=False, verbose_name="確認日時")
 
     class Meta:
         db_table = 'device_info'
         verbose_name = '端末情報'
 
     def __str__(self):
-        return f"{self.name} ({self.get_network_status_display()})"
+        return self.name
 
 
 # 4. カメラ情報テーブル (camera_info)
@@ -83,7 +83,7 @@ class CameraInfo(models.Model):
         (1, '異常'),
         (2, '不通'),
     )
-    status = models.IntegerField(choices=STATUS_CHOICES, verbose_name="稼働状態")
+    status = models.IntegerField(choices=STATUS_CHOICES, null=True, editable=False, verbose_name="稼働状態")
     installed_at = models.DateTimeField(verbose_name="設置日時")
 
     class Meta:
@@ -222,3 +222,27 @@ class MonthlyReport(models.Model):
     class Meta:
         db_table = 'monthly_report'
         verbose_name = '月次レポート'
+
+
+class ForecastSummary(models.Model):
+    fingerprint = models.CharField(max_length=64, primary_key=True)
+    target_date = models.DateField(db_index=True)
+    choices = models.JSONField()
+    result = models.TextField(default='')
+    available_at = models.DateTimeField(db_index=True)
+
+
+class DeviceReport(models.Model):
+    device = models.OneToOneField(DeviceInfo, primary_key=True, related_name='report', on_delete=models.CASCADE)
+    reported_at = models.DateTimeField()
+    cpu = models.FloatField(null=True)
+    drive = models.CharField(max_length=8, blank=True)
+    storage = models.FloatField(null=True)
+
+
+class CameraReport(models.Model):
+    camera = models.OneToOneField(CameraInfo, primary_key=True, related_name='report', on_delete=models.CASCADE)
+    device = models.ForeignKey(DeviceInfo, on_delete=models.CASCADE)
+    location = models.ForeignKey(LocationMaster, on_delete=models.CASCADE)
+    started_at = models.DateTimeField()
+    frame_at = models.DateTimeField(null=True)

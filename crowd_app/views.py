@@ -7,6 +7,8 @@ from .calculations import calculate_crowd_rate
 from .models import CrowdLog, LocationMaster, DeviceInfo, CameraInfo
 from .prediction_chart import chart_series
 from .average_forecast import hourly_averages
+from .forecast_summary import summary_for
+from .monitoring import camera_states, device_state
 from .weekly_tendencies import SCHOOL_PERIODS, selected_tendency, weekday_time_grid
 from django.http import JsonResponse
 from datetime import date, datetime, time, timedelta
@@ -37,6 +39,7 @@ def prediction_graph(request):
             now = timezone.make_aware(datetime.combine(preview_date, time.max), timezone.get_current_timezone())
     today = timezone.localdate(now)
     day_predictions = hourly_averages(selected, now, include_past=True) if selected else []
+    day_predictions = [row for row in day_predictions if row.expected_count is not None]
     predictions = [row for row in day_predictions if row.predicted_at > now]
     actuals = []
     hourly_actuals = []
@@ -220,7 +223,10 @@ def home(request):
                     'show_label': len(history) <= 5 or index in (0, len(history) - 1),
                 })
             ticks = [{'y': 240, 'value': 0}, {'y': 50, 'value': max_count}]
+    forecasts = hourly_averages(selected, now) if selected else []
     return render(request, 'crowd_app/home.html', {
+        'forecast_summary': summary_for(selected, timezone.localdate(now), forecasts),
+        'summary_unverified': any(p.contains_dummy or p.contains_unknown for p in forecasts),
         'locations': locations, 'selected_location': selected,
         'latest': latest, 'occupancy': occupancy,
         'invalid_location': invalid_location,
@@ -233,7 +239,6 @@ def home(request):
 
 def information_page(request, page):
     pages = {
-        'live': ('ライブ映像', 'カメラ映像', '映像表示', 'カメラ映像の配信・閲覧は未実装です。'),
         'help': ('ヘルプ', '使い方ガイド', '混雑状況の確認', ''),
     }
     title, subtitle, panel_title, message = pages[page]
@@ -257,13 +262,17 @@ def device_management(request):
                          if str(row.pk) == request.GET['location']), None)
         if selected is None:
             raise PermissionDenied
-    cameras = CameraInfo.objects.select_related('location', 'device').order_by('camera_id') if can_view_cameras else CameraInfo.objects.none()
+    cameras = CameraInfo.objects.select_related('location', 'report', 'device__report').order_by('camera_id') if can_view_cameras else CameraInfo.objects.none()
     if selected:
         cameras = cameras.filter(location=selected)
+    devices = DeviceInfo.objects.select_related('report').order_by('device_id') if can_view_devices else []
+    now = timezone.now()
+    for device in devices:
+        device.state_code, device.state_label = device_state(device, now)
     return render(request, 'crowd_app/devices.html', {
         'can_view_devices': can_view_devices, 'can_view_cameras': can_view_cameras,
         'selected_location': selected,
         'can_access_dashboard': request.user.has_perms(('crowd_app.view_locationmaster', 'crowd_app.view_crowdlog')),
-        'devices': DeviceInfo.objects.order_by('device_id') if can_view_devices else DeviceInfo.objects.none(),
-        'cameras': cameras,
+        'devices': devices,
+        'cameras': camera_states(cameras, now),
     })

@@ -55,10 +55,15 @@
         {% else %}<p class="no-measurement">対象期間のデータが存在しません</p><p class="chart-caption">表示対象：選択した場所の当日分・直近5件（日本時間）</p>{% endif %}
       </section>
     </div>
-    <aside class="help prediction-panel"><div class="help-icon" aria-hidden="true">↗</div><div><h3>混雑予測</h3><p>予測画面では過去の同曜日・時間帯の平均をもとに、直近のカメラ実測で補正した予測を確認できます。上のグラフは本日の計測記録です。</p></div></aside>
+    <aside class="help prediction-panel" data-live-fragment="home-forecast-summary">
+      <div class="help-icon" aria-hidden="true">↗</div>
+      <div><h3>AI混雑予測</h3><p>{{ forecast_summary }}</p>
+        {% if summary_unverified %}<small>予測の基準にテストデータまたは記録元が未確認のデータを含みます。</small>{% endif %}
+      </div>
+    </aside>
     <nav class="actions" aria-label="画面メニュー" data-screen-menu>
       <a href="{% url 'prediction' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}" class="action"><span aria-hidden="true">↗</span><span class="action-text">混雑予測グラフを見る</span></a>
-      <a href="{% url 'live' %}" class="action"><span aria-hidden="true">▣</span><span class="action-text">ライブ映像を見る<small>未実装</small></span></a>
+      <a href="{% url 'live' %}" class="action"><span aria-hidden="true">▣</span><span class="action-text">ライブ映像を見る</span></a>
       <a href="{% url 'help' %}" class="action"><span aria-hidden="true">ⓘ</span>ヘルプ</a>
       <a href="{% url 'management' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}" class="action admin-action"><span aria-hidden="true">⚙</span>管理者ページ</a>
     </nav>

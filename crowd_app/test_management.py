@@ -160,7 +160,7 @@ class ManagementTests(TestCase):
         self.assertIsNone(response.context['daily_points'][0]['average'])
         self.assertEqual(list(CrowdLog.objects.values()), before)
         self.assertContains(response, '未対応')
-        self.assertContains(response, '登録上の状態：正常')
+        self.assertContains(response, '未確認')
         self.assertContains(response, 'type="checkbox" disabled', count=3)
         self.assertNotContains(response, 'id="content-related"')
         self.assertNotContains(response, 'id="user-tools"')

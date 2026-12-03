@@ -1,5 +1,6 @@
 import argparse
 from pathlib import Path
+from threading import Event
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -167,6 +168,48 @@ class CameraPreviewTests(unittest.TestCase):
             self.assertEqual(run(self.args(capture_only=False, save_db=True, location_id=1, max_frames=3)), 0)
             writer.return_value.save.assert_called_once()
             model.predict.assert_called_once()
+
+    def test_live_uses_one_input_and_publishes_during_single_frame_inference(self):
+        predicting, offered = Event(), Event()
+        frame = np.full((48, 64, 3), 100, np.uint8)
+        capture = MagicMock()
+        reads = 0
+
+        def read():
+            nonlocal reads
+            reads += 1
+            if reads == 1:
+                return True, frame.copy()
+            if reads == 2 and predicting.wait(2):
+                return True, frame.copy()
+            return False, None
+
+        def predict(image, **kwargs):
+            self.assertTrue((image[:10, :10] == 0).all())
+            predicting.set()
+            self.assertTrue(offered.wait(2))
+            result = MagicMock()
+            result.boxes = [object()]
+            result.plot.return_value = image.copy()
+            return [result]
+
+        capture.read.side_effect = read
+        model = MagicMock()
+        model.names = {0: 'person'}
+        model.predict.side_effect = predict
+        args = self.args(live=True, mosaic_columns=64, capture_only=False, save_db=True, location_id=1)
+        mask = {'width': 64, 'height': 48, 'rectangles': [[0, 0, 10, 10]]}
+        with patch('cv2.VideoCapture', return_value=capture) as open_camera, \
+             patch('tools.camera_preview.load_mask', return_value=mask), \
+             patch('ultralytics.YOLO', return_value=model), patch('tools.db_recording.CrowdRecorder') as writer, \
+             patch('tools.live_camera.LivePublisher') as publisher:
+            publisher.return_value.offer.side_effect = lambda *args: offered.set()
+            self.assertEqual(run(args), 0)
+            open_camera.assert_called_once()
+            np.testing.assert_array_equal(publisher.return_value.offer.call_args.args[1], frame)
+            writer.return_value.save.assert_called_once()
+            model.predict.assert_called_once()
+        capture.release.assert_called_once()
 
 
 if __name__ == '__main__':

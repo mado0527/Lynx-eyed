@@ -14,8 +14,10 @@ from tools.camera_masking import apply_mask
 class LatestFrames:
     """One reader owns capture.read(); consuming a frame empties the single slot."""
 
-    def __init__(self, capture, playback_fps=None):
+    def __init__(self, capture, playback_fps=None, publisher=None):
         self.capture = capture
+        self.publisher = publisher
+        self.on_frame = None
         self.playback_fps = playback_fps
         self.condition = Condition()
         self.stop = Event()
@@ -38,6 +40,8 @@ class LatestFrames:
                     ok, frame = False, None
                 acquired = time.monotonic()
                 if not ok or frame is None or not frame.size:
+                    if self.publisher and not read_failed:
+                        self.publisher.clear()
                     if self.playback_fps:
                         break
                     if not read_failed:
@@ -47,10 +51,16 @@ class LatestFrames:
                     continue
                 read_failed = False
                 packet = (acquired, datetime.now(timezone.utc), frame)
+                if self.on_frame:
+                    self.on_frame(acquired, packet[1])
+                if self.publisher:
+                    self.publisher.offer(acquired, frame)
                 with self.condition:
                     self.packet = packet
                     self.condition.notify()
         finally:
+            if self.publisher:
+                self.publisher.clear()
             with self.condition:
                 self.ended = True
                 self.condition.notify()

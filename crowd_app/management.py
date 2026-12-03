@@ -16,6 +16,7 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 
 from .models import CameraInfo, CrowdLog, LocationMaster
+from .monitoring import camera_states
 
 DASHBOARD_PERMISSIONS = ('crowd_app.view_locationmaster', 'crowd_app.view_crowdlog')
 
@@ -142,7 +143,7 @@ def dashboard(request):
                      'label': day in (1, last_day) or (day % 5 == 0 and last_day - day >= 3),
                      'compact_label': day in (1, 10, 20, last_day)})
     can_view_cameras = request.user.has_perm('crowd_app.view_camerainfo')
-    cameras = CameraInfo.objects.filter(location=selected).order_by('camera_id') if selected and can_view_cameras else []
+    cameras = CameraInfo.objects.select_related('report', 'device__report').filter(location=selected).order_by('camera_id') if selected and can_view_cameras else []
     can_view_devices = request.user.has_perm('crowd_app.view_deviceinfo')
     return render(request, 'crowd_app/management_dashboard.html', {
         'locations': locations, 'selected_location': selected, 'invalid_location': invalid_location,
@@ -152,7 +153,7 @@ def dashboard(request):
         'daily_points': days, 'y_ticks': [ceiling, ceiling / 2, 0],
         'previous_url': month_link(previous_month, selected) if previous_month.year >= 1900 else None,
         'next_url': month_link(next_month, selected) if next_month <= today.replace(day=1) else None,
-        'can_view_cameras': can_view_cameras, 'cameras': cameras,
+        'can_view_cameras': can_view_cameras, 'cameras': camera_states(cameras, timezone.now()),
         'can_view_devices': can_view_devices, 'can_access_devices': can_view_devices or can_view_cameras,
         'can_manage_data': request.user.has_module_perms('crowd_app'),
     })

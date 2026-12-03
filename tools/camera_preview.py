@@ -29,6 +29,8 @@ def parse_args():
     parser.add_argument('--image', type=Path, help='Local demo image; process once, NEVER write DB')
     parser.add_argument('--capture-only', action='store_true', help='Verify frame acquisition without loading YOLO')
     parser.add_argument('--headless', action='store_true', help='Verify without opening a preview window')
+    parser.add_argument('--live', action='store_true', help='Share the latest mosaic with the local Django /live/ page')
+    parser.add_argument('--mosaic-columns', type=int, default=64, help='Maximum mosaic columns (8-128); fewer = stronger')
     parser.add_argument('--max-frames', type=int, default=0, help='Stop after N successful frames; 0 means continuous')
     parser.add_argument('--timeout', type=float, default=8, help='Stream open/read timeout in seconds')
     parser.add_argument('--conf', type=float, default=0.25, help='Person confidence threshold')
@@ -37,6 +39,8 @@ def parse_args():
     parser.add_argument('--max-images', type=int, default=20, help='Maximum annotated images per run')
     parser.add_argument('--output-dir', type=Path, default=ROOT / '.camera-runtime' / 'captures')
     parser.add_argument('--save-db', action='store_true', help='Explicitly enable MySQL recording')
+    parser.add_argument('--camera-id', help='Registered live camera to monitor with --save-db')
+    parser.add_argument('--device-id', type=int, help='Registered operating PC for --camera-id')
     parser.add_argument('--location-id', type=int, help='Required DB destination when save-db is enabled')
     parser.add_argument('--interval', type=float, default=300, help='Seconds after a measurement before the next (DB or window mode)')
     parser.add_argument('--measurement-window', type=float, metavar='SECONDS',
@@ -46,6 +50,15 @@ def parse_args():
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--model', type=Path, default=ROOT / '.camera-runtime' / 'models' / 'yolo11n.pt')
     args = parser.parse_args()
+    if args.camera_id is not None or args.device_id is not None:
+        if not (args.camera_id and args.device_id and args.location_id and args.save_db
+                and args.source.lower().startswith(('http://', 'https://', 'rtsp://'))
+                and not (args.image or args.compare_mask or args.select_mask or args.capture_only)):
+            parser.error('Camera monitoring requires a live stream, --save-db, --camera-id, --device-id and --location-id.')
+    if not 8 <= args.mosaic_columns <= 128:
+        parser.error('--mosaic-columns must be between 8 and 128')
+    if args.live and (args.select_mask or args.compare_mask or args.image):
+        parser.error('--live requires a camera or video source in preview or measurement mode')
     if args.measurement_window is not None:
         if not math.isfinite(args.measurement_window) or args.measurement_window <= 0:
             parser.error('--measurement-window must be finite and positive')
@@ -134,6 +147,15 @@ class ChangeSnapshots:
 
 def run(args):
     try:
+        if getattr(args, 'live', False):
+            from tools.live_camera import LivePublisher
+            try:
+                publisher = LivePublisher(args.mosaic_columns)
+            except OSError:
+                logging.error('Cannot start local live relay (port in use or unavailable). Camera not opened.')
+                return 1
+            with publisher:
+                return _run(args, publisher)
         return _run(args)
     except Exception as exc:
         if not is_communication_error(exc):
@@ -143,7 +165,7 @@ def run(args):
         return 1
 
 
-def _run(args):
+def _run(args, publisher=None):
     import cv2
     from tools.camera_window import LatestFrames, predict_people, run_windows, save_count
     compare = getattr(args, 'compare_mask', False)
@@ -155,11 +177,19 @@ def _run(args):
         logging.error('Image file not found: %s. Specify the actual filename and extension (.png / .jpg). No DB writes.', image_path)
         return 1
     recorder = None
+    monitor = None
     records = 0
     if args.save_db:
         sys.path.insert(0, str(ROOT))
         from tools.db_recording import CrowdRecorder
         recorder = CrowdRecorder(args.location_id)
+        if getattr(args, 'camera_id', None):
+            from crowd_app.monitoring import FrameReporter
+            try:
+                monitor = FrameReporter(args.camera_id, args.device_id, args.location_id)
+            except ValueError as exc:
+                logging.error('%s', exc)
+                return 1
         logging.info('DB enabled: location_id=%d name=%s interval=%ss',
                      recorder.location.pk, recorder.location.name, args.interval)
     timeout_ms = int(args.timeout * 1000)
@@ -180,6 +210,8 @@ def _run(args):
             logging.error('%s: First frame acquisition failed. Nothing saved.', COMMUNICATION_ERROR_MESSAGE)
             return 1
         logging.info('Frame acquired: %dx%d', frame.shape[1], frame.shape[0])
+        if monitor:
+            monitor.acquired(time.monotonic(), datetime.now(timezone.utc))
         if selection:
             if Path(selection).exists():
                 logging.error('Mask file already exists: %s. Use a new filename; existing settings are retained.', selection)
@@ -199,14 +231,17 @@ def _run(args):
         mask_label = 'Masked' if mask['rectangles'] else 'No masking'
         logging.info('Exclusion rectangles=%d; coordinates are not automatically chosen', len(mask['rectangles']))
         measured_at = datetime.now(timezone.utc)
-        if getattr(args, 'measurement_window', None):
+        window_seconds = getattr(args, 'measurement_window', None)
+        if window_seconds or publisher or monitor:
             playback_fps = None
             if '://' not in args.source and Path(args.source).is_file():
                 playback_fps = capture.get(cv2.CAP_PROP_FPS)
                 if not math.isfinite(playback_fps) or playback_fps <= 0:
                     logging.error('Cannot pace this recording: missing frame rate.')
                     return 1
-            reader = LatestFrames(capture, playback_fps)
+            reader = LatestFrames(capture, playback_fps, publisher)
+            if monitor:
+                reader.on_frame = monitor.acquired
             if not playback_fps:
                 reader.thread.start()  # Drain the live stream even while YOLO loads.
         model = None
@@ -227,11 +262,11 @@ def _run(args):
         snapshots = ChangeSnapshots(args) if args.save_changes and model is not None and not compare else None
         evidence = ComparisonEvidence(args, mask) if compare else None
         logging.info('Detection settings: confidence=%s NMS IoU=%s', args.conf, args.iou)
-        if reader is not None:
+        if reader is not None and reader.playback_fps:
+            reader.thread.start()
+        if window_seconds:
             logging.info('Measurement window=%ss interval=%ss; minimum 3 valid frames | %s | %s',
                          args.measurement_window, args.interval, mask_label, status)
-            if reader.playback_fps:
-                reader.thread.start()
             return run_windows(args, reader, model, mask, recorder, snapshots, window, status)
         next_measurement = 0
         count = None
@@ -278,6 +313,15 @@ def _run(args):
                 break
             if args.max_records and records >= args.max_records:
                 break
+            if reader is not None:
+                packet = reader.take(args.timeout)
+                if packet is None:
+                    if reader.ended and reader.playback_fps:
+                        break
+                    logging.error('%s: No new camera frame; stopping.', COMMUNICATION_ERROR_MESSAGE)
+                    return 1
+                _, measured_at, frame = packet
+                continue
             ok, frame = capture.read()
             if not ok or frame is None or not frame.size:
                 logging.error('%s: Frame read failed; not treated as zero persons. Stopping without saving.', COMMUNICATION_ERROR_MESSAGE)
@@ -288,6 +332,8 @@ def _run(args):
             logging.info('Comparison evidence: %d/%d pairs at %s (NO DB SAVE)', evidence.saved, args.max_images, evidence.directory)
         return 0
     finally:
+        if publisher:
+            publisher.clear()
         if reader is not None and reader.thread.ident is not None:
             reader.close()
         capture.release()

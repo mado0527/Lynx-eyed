@@ -17,6 +17,7 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path
 from crowd_app.views import home, information_page, device_management, weekly_graph, prediction_graph
+from crowd_app.live import live_page, live_frame
 from django.views.generic import RedirectView
 from crowd_app.management import dashboard, ManagementLoginView, ManagementLogoutView, DataManagementLoginView, DataManagementLogoutView
 
@@ -24,7 +25,8 @@ urlpatterns = [
     path('', home, name='home'),
     path('prediction-graph/', prediction_graph, name='prediction'),
     path('weekly-graph/', weekly_graph, name='weekly'),
-    path('live/', information_page, {'page': 'live'}, name='live'),
+    path('live/', live_page, name='live'),
+    path('live/frame/', live_frame, name='live-frame'),
     path('help/', information_page, {'page': 'help'}, name='help'),
     path('device-management/', device_management, name='devices'),
     path('management/login/', ManagementLoginView.as_view(), name='management_login'),

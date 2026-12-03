@@ -384,15 +384,16 @@ class AutomaticCrowdRateTests(TestCase):
 class MockupScreenTests(TestCase):
     def test_public_pages_and_navigation(self):
         for name in ('prediction', 'weekly', 'live', 'help'):
-            response = self.client.get(reverse(name))
+            response = self.client.get(reverse(name), HTTP_HOST='localhost')
             self.assertEqual(response.status_code, 200)
             if name == 'prediction':
                 self.assertContains(response, '予測データがありません')
-            elif name != 'weekly':
+            elif name == 'live':
+                self.assertContains(response, '接続中')
+            elif name == 'help':
                 self.assertContains(response, '未実装')
             self.assertContains(response, 'name="viewport"')
         self.assertContains(self.client.get(reverse('prediction')), reverse('weekly'))
-        self.assertNotContains(self.client.get(reverse('live')), '稼働中')
         self.assertContains(self.client.get('/'), reverse('prediction'))
         self.assertContains(self.client.get('/'), reverse('live'))
         self.assertContains(self.client.get('/'), 'type="submit"', count=1)
