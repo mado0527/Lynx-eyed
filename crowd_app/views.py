@@ -265,7 +265,7 @@ def device_management(request):
     cameras = CameraInfo.objects.select_related('location', 'report', 'device__report').order_by('camera_id') if can_view_cameras else CameraInfo.objects.none()
     if selected:
         cameras = cameras.filter(location=selected)
-    devices = DeviceInfo.objects.select_related('report').order_by('device_id') if can_view_devices else []
+    devices = DeviceInfo.objects.filter(report__isnull=False).select_related('report').order_by('device_id') if can_view_devices else []
     now = timezone.now()
     for device in devices:
         device.state_code, device.state_label = device_state(device, now)

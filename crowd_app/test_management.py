@@ -32,7 +32,7 @@ class ManagementTests(TestCase):
         self.staff.user_permissions.add(*Permission.objects.filter(content_type__app_label='crowd_app', codename__in=names))
 
     def record(self, count, day, hour=0, location=None):
-        return CrowdLog.objects.create(location=location or self.location, user_count=count,
+        return CrowdLog.objects.create(location=location or self.location, user_count=count, source="camera",
             recorded_at=datetime(2026, 10, day, hour, tzinfo=utc.utc))
 
     def test_anonymous_redirect_preserves_place_and_month(self):
@@ -159,7 +159,7 @@ class ManagementTests(TestCase):
         self.assertEqual(response.context['daily_points'][7]['average'], 0)
         self.assertIsNone(response.context['daily_points'][0]['average'])
         self.assertEqual(list(CrowdLog.objects.values()), before)
-        self.assertContains(response, '未対応')
+        self.assertContains(response, '2日／31日')
         self.assertContains(response, '未確認')
         self.assertContains(response, 'type="checkbox" disabled', count=3)
         self.assertNotContains(response, 'id="content-related"')
@@ -168,9 +168,9 @@ class ManagementTests(TestCase):
     def test_month_boundaries_japan_and_navigation(self):
         self.client.force_login(self.admin)
         # UTC Sep 30 15:00 is Japan Oct 1 00:00.
-        CrowdLog.objects.create(location=self.location, user_count=7,
+        CrowdLog.objects.create(location=self.location, user_count=7, source="camera",
             recorded_at=datetime(2026, 9, 30, 15, tzinfo=utc.utc))
-        CrowdLog.objects.create(location=self.location, user_count=3,
+        CrowdLog.objects.create(location=self.location, user_count=3, source="camera",
             recorded_at=datetime(2026, 9, 30, 14, 59, tzinfo=utc.utc))
         response = self.client.get(reverse('management'), {'month': '2026-09', 'location': self.location.pk})
         self.assertEqual(response.context['sample_count'], 1)

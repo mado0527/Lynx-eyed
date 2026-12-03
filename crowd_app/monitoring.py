@@ -30,16 +30,14 @@ def camera_states(cameras, now):
         camera.frame_at = report.frame_at if linked else None
         if code == 1:
             state = 'unknown', '判定不能（運用PCの応答なし）'
-        elif not linked:
+        elif not linked or camera.frame_at is None:
             state = 'unknown', '未確認'
         elif code != 0:
             state = 'unknown', '判定不能（運用PCが未確認）'
-        elif now - (report.frame_at or report.started_at) > EXPIRY:
+        elif now - camera.frame_at > EXPIRY:
             state = 2, '不通'
-        elif report.frame_at:
-            state = 0, '正常'
         else:
-            state = 'unknown', '未確認'
+            state = 0, '正常'
         camera.state_code, camera.state_label = state
     return cameras
 

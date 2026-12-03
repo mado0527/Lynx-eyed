@@ -18,10 +18,12 @@ from django.contrib import admin
 from django.urls import path
 from crowd_app.views import home, information_page, device_management, weekly_graph, prediction_graph
 from crowd_app.live import live_page, live_frame
+from crowd_app.monthly_reports import monthly_report
 from django.views.generic import RedirectView
 from crowd_app.management import dashboard, ManagementLoginView, ManagementLogoutView, DataManagementLoginView, DataManagementLogoutView
 
 urlpatterns = [
+    path('management/monthly-report/', monthly_report, name='monthly-report'),
     path('', home, name='home'),
     path('prediction-graph/', prediction_graph, name='prediction'),
     path('weekly-graph/', weekly_graph, name='weekly'),

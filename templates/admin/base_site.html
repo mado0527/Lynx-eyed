@@ -1,0 +1,13 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+{% block responsive %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'crowd_app/admin-design.css' %}?v=shared">
+{% endblock %}
+{% block extrahead %}{{ block.super }}{% include 'crowd_app/communication_assets.html' %}{% endblock %}
+{% block pretitle %}
+  {{ block.super }}
+  {% if not is_popup and request.resolver_match.view_name != 'admin:index' %}
+    <a class="admin-back" href="{% url 'admin:index' %}">← 管理トップへ戻る</a>
+  {% endif %}
+{% endblock %}

@@ -42,7 +42,7 @@ class MonitoringTests(TestCase):
         self.advance(30)
         report_once(self.pc.pk)
         page = self.page()
-        for value in ('接続中', '正常', '0.0%', '不明'):
+        for value in ('接続中', '正常', '>0%<', '未取得'):
             self.assertContains(page, value)
         self.advance(31)
         self.assertContains(self.page(), '不通')
@@ -71,8 +71,10 @@ class MonitoringTests(TestCase):
         self.advance(31)
         report_once(self.pc.pk)
         page = self.page()
-        self.assertContains(page, '不通')
-        self.assertContains(page, '0.0%')
+        self.assertContains(page, '接続中')
+        self.assertContains(page, 'status-unknown">未確認')
+        self.assertContains(page, '>0%<')
+        self.assertContains(page, '未取得')
         self.assertIsNone(CameraReport.objects.get().frame_at)
 
     def test_single_reader_reports_only_new_frames(self):

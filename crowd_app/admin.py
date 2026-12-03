@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django import forms
 admin.site.index_template = 'admin/prototype_index.html'
+admin.site.enable_nav_sidebar = False
 admin.site.login_template = 'crowd_app/management_login.html'
 admin.site.site_header = 'Lynx-eyed 管理者ページ'
 admin.site.site_title = 'Lynx-eyed'
@@ -41,4 +42,9 @@ class CrowdLogAdmin(admin.ModelAdmin):
 admin.site.register(CrowdPrediction)
 admin.site.register(WeeklySummaryLog)
 admin.site.register(DayOfWeekSummaryLog)
-admin.site.register(MonthlyReport)
+@admin.register(MonthlyReport)
+class MonthlyReportAdmin(admin.ModelAdmin):
+    def has_change_permission(self, request, obj=None):
+        if obj is not None and obj.report_month is not None:
+            return False
+        return super().has_change_permission(request, obj)

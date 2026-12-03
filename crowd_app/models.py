@@ -154,16 +154,27 @@ class CrowdLog(models.Model):
 
 
 # 6. 混雑予測情報テーブル (crowd_prediction)
+class PredictionRun(models.Model):
+    location = models.ForeignKey(LocationMaster, on_delete=models.CASCADE)
+    run_key = models.CharField(max_length=100)
+    generated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['location', 'run_key'], name='unique_location_prediction_run')]
+
+
 class CrowdPrediction(models.Model):
     prediction_id = models.AutoField(primary_key=True, verbose_name="予測ID")
     location = models.ForeignKey(
         LocationMaster, on_delete=models.CASCADE, db_column='location_id', verbose_name="場所ID"
     )
-    expected_count = models.IntegerField(verbose_name="予測利用者数")
-    predicted_at = models.DateTimeField(verbose_name="予測日時")
+    expected_count = models.DecimalField(max_digits=12, decimal_places=1, verbose_name="予測利用者数")
+    predicted_at = models.DateTimeField(verbose_name="予測対象の開始日時")
+    run = models.ForeignKey(PredictionRun, null=True, editable=False, on_delete=models.CASCADE)
 
     class Meta:
         db_table = 'crowd_prediction'
+        constraints = [models.UniqueConstraint(fields=['run', 'predicted_at'], name='unique_prediction_run_target')]
         verbose_name = '混雑予測情報'
 
 
@@ -212,15 +223,20 @@ class MonthlyReport(models.Model):
         LocationMaster, on_delete=models.CASCADE, db_column='location_id', verbose_name="場所ID"
     )
     admin = models.ForeignKey(
-        AdminInfo, on_delete=models.CASCADE, db_column='admin_id', verbose_name="管理者ID"
+        AdminInfo, on_delete=models.CASCADE, db_column='admin_id', verbose_name="管理者ID", null=True, blank=True
     )
     summary_month = models.DateTimeField(verbose_name="集計対象月")
-    avg_utilization = models.FloatField(verbose_name="平均利用率(%)")
+    avg_utilization = models.FloatField(verbose_name="平均利用率(%)", null=True)
+    report_month = models.DateField(null=True, editable=False)
+    daily_averages = models.JSONField(null=True, editable=False)
+    generated_at = models.DateTimeField(null=True, editable=False)
+    generated_by = models.ForeignKey('auth.User', null=True, editable=False, on_delete=models.SET_NULL)
     max_users = models.IntegerField(verbose_name="最大利用者数")
     total_creations = models.IntegerField(default=1, verbose_name="総作成回数")
 
     class Meta:
         db_table = 'monthly_report'
+        constraints = [models.UniqueConstraint(fields=['location', 'report_month'], name='unique_saved_monthly_report')]
         verbose_name = '月次レポート'
 
 

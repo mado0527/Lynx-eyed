@@ -1,21 +1,20 @@
 {% load static tz %}
 <!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>端末情報管理 | Lynx-eyed</title><link rel="stylesheet" href="{% static 'crowd_app/management.css' %}?v=monitoring">{% include 'crowd_app/communication_assets.html' %}</head><body><main class="management-page device-page" data-live-page="devices" data-live-interval="5">
 <header class="device-header"><a class="back-button" href="{% if can_access_dashboard %}{% url 'management' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}{% else %}{% url 'admin:index' %}{% endif %}" aria-label="管理者ページに戻る">←</a><div><h1>端末情報管理</h1><p>システム詳細</p></div><span aria-hidden="true"></span></header>
-<p class="card-note">30秒を超えて報告が届かなければ端末は「応答なし」と表示します。{% if selected_location %}カメラの対象場所：{{ selected_location.name }}。全端末を表示します。{% endif %}</p>
+<p class="card-note">30秒を超えて定期報告が届かなければ運用PCは「応答なし」と表示します。{% if selected_location %}カメラの対象場所：{{ selected_location.name }}。{% endif %}</p>
 <div class="management-cards" data-live-fragment="device-reports">
 <section class="management-card"><h2>運用PC</h2>
 {% if can_view_devices %}{% for device in devices %}<dl class="device-rows">
-<div><dt>端末名</dt><dd>{{ device.name }}</dd></div>
-<div><dt>端末状態</dt><dd class="status-{{ device.state_code }}">{{ device.state_label }}</dd></div>
-<div><dt>CPU使用率</dt><dd>{% if device.report.cpu != None %}{{ device.report.cpu }}%{% else %}不明{% endif %}</dd></div>
-<div><dt>ストレージ使用率（{{ device.report.drive|default:'システムドライブ' }}）</dt><dd>{% if device.report.storage != None %}{{ device.report.storage }}%{% else %}不明{% endif %}</dd></div>
+<div><dt>PC名</dt><dd>{{ device.name }}</dd></div>
+<div><dt>接続状態</dt><dd class="status-{{ device.state_code }}">{{ device.state_label }}</dd></div>
+<div><dt>CPU使用率</dt><dd>{% if device.report.cpu != None %}{{ device.report.cpu|floatformat:-1 }}%{% else %}未取得{% endif %}</dd></div>
+<div><dt>ストレージ使用率（{{ device.report.drive|default:'システムドライブ' }}）</dt><dd>{% if device.report.storage != None %}{{ device.report.storage|floatformat:-1 }}%{% else %}未取得{% endif %}</dd></div>
 <div><dt>最終確認日時（日本時間）</dt><dd>{% timezone "Asia/Tokyo" %}{{ device.report.reported_at|date:'Y/m/d H:i:s'|default:'未確認' }}{% endtimezone %}</dd></div>
-</dl>{% empty %}<p>端末が未登録です。</p>{% endfor %}{% else %}<p>端末情報の閲覧権限がありません。</p>{% endif %}</section>
+</dl>{% empty %}<p>運用PCからの定期報告はまだありません。</p>{% endfor %}{% else %}<p>端末情報の閲覧権限がありません。</p>{% endif %}</section>
 <section class="management-card"><h2>カメラ情報</h2>
 {% if can_view_cameras %}{% for camera in cameras %}<dl class="device-rows">
 <div><dt>カメラ名</dt><dd>{{ camera.name }}</dd></div>
-<div><dt>場所</dt><dd>{{ camera.location.name }}</dd></div>
-{% if can_view_devices %}<div><dt>運用PC</dt><dd>{{ camera.device.name }}</dd></div>{% endif %}
+<div><dt>設置場所</dt><dd>{{ camera.location.name }}</dd></div>
 <div><dt>種類</dt><dd>{{ camera.get_camera_type_display }}</dd></div>
 <div><dt>カメラ状態</dt><dd class="status-{{ camera.state_code }}">{{ camera.state_label }}</dd></div>
 <div><dt>最終映像取得（日本時間）</dt><dd>{% timezone "Asia/Tokyo" %}{{ camera.frame_at|date:'Y/m/d H:i:s'|default:'未確認' }}{% endtimezone %}</dd></div>
