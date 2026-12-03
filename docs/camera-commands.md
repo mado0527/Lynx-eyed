@@ -157,6 +157,35 @@ DB保存ありのコマンドでは計測後に約5分間待機し、その間�
 
 ## エラー・ログの見方
 
+### 端末・カメラの運用ログ
+
+カメラ監視ログは運用PCのローカルに日単位で保存します。既定の保存場所はリポジトリ直下の `.camera-runtime\logs\camera-operations.log` です。日付が変わると `camera-operations.log.YYYY-MM-DD` に切り替わり、既定で14世代を保持します（現在のログに加え最大14個の日次ファイル）。保存先や世代数は起動時に変更できます。`--log-backup-count 0` は退避ログを自動削除しません。
+
+```powershell
+$streamUrl = Read-Host '運用中の配信URL'
+$locationId = [int](Read-Host '場所マスターのID')
+.\.venv\Scripts\python.exe tools\camera_preview.py --source $streamUrl --timeout 30 --measurement-window 5 --interval 10 --live --location-id $locationId --terminal-id "OPS-PC-01" --log-camera-id "USB-C270-232" --log-backup-count 30
+```
+
+この例ではYOLOプレビューと学生向けモザイク配信を同じ取得処理で動かし、運用イベントをローカルに記録します。人数をDBに保存するときは `--save-db` を追加します。端末情報管理への報告には、従来どおり登録済みの `--device-id` と `--camera-id` を併用します。
+
+`--terminal-id` は省略時に運用PCのWindowsコンピューター名、ログ用の `--log-camera-id` は省略時に登録カメラID、LYNX_CAMERA_ID、入力元の識別子の順で決まります。複数の配信元を区別しやすくするには、上記例のように固定IDを指定してください。入力URLそのものや認証情報は運用ログへ記録しません。IDを環境変数で設定する場合は `LYNX_TERMINAL_ID`、`LYNX_CAMERA_ID`、`LYNX_CAMERA_LOG_DIR`、`LYNX_CAMERA_LOG_BACKUP_COUNT` を使えます。`--log-dir` でも保存先を指定できます。
+
+切断時は受信側で確認できた「映像取得失敗」と「通信エラー」を各1回記録します。同じ失敗が続く間は繰り返しません。受信プロセスが終了した場合、差し直し後などに再起動し、新しいフレームを取得できると「復旧」を記録します。人が0人でもフレーム取得に成功していれば正常取得です。端末・カメラごとの障害状態ファイルも同じログフォルダーに置き、手動再起動をまたいで復旧を判定します。
+
+ログ例（日時末尾の `+0900` は日本標準時のオフセット例です）：
+
+```text
+2026-12-03T10:00:00+0900 INFO event=monitoring_started terminal_id=OPS-PC-01 camera_id=USB-C270-232
+2026-12-03T10:00:01+0900 INFO event=initial_frame_acquired terminal_id=OPS-PC-01 camera_id=USB-C270-232
+2026-12-03T10:15:12+0900 INFO event=video_acquisition_failed terminal_id=OPS-PC-01 camera_id=USB-C270-232 detail=frame_read_failed
+2026-12-03T10:15:12+0900 INFO event=communication_error terminal_id=OPS-PC-01 camera_id=USB-C270-232 detail=frame_read_failed
+2026-12-03T10:16:40+0900 INFO event=monitoring_started terminal_id=OPS-PC-01 camera_id=USB-C270-232
+2026-12-03T10:16:41+0900 INFO event=recovered terminal_id=OPS-PC-01 camera_id=USB-C270-232 detail=new_frame_acquired
+```
+
+DB保存時の既存 `recording-*.log` とコンソールの人数・`Measurement:` 表示は従来どおりです。運用PCで実行中に配信側PCからUSBを抜き差しする実機確認は、映像取得ログだけではUSBの物理状態を断定できない点に注意してください。受信側が判別できる事実をログに記録します。
+
 ### うまくいかない場合
 
 カメラへの接続・映像取得やDB通信が失敗した場合は、ターミナルに「エラーが発生しました」と表示して停止します。通信失敗を0人として保存しません。

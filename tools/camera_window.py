@@ -18,6 +18,7 @@ class LatestFrames:
         self.capture = capture
         self.publisher = publisher
         self.on_frame = None
+        self.operations = None
         self.reopen = None
         self.playback_fps = playback_fps
         self.condition = Condition()
@@ -37,7 +38,7 @@ class LatestFrames:
                     next_frame += 1 / self.playback_fps
                 try:
                     ok, frame = self.capture.read()
-                except cv2.error:
+                except (cv2.error, OSError):
                     ok, frame = False, None
                 acquired = time.monotonic()
                 if not ok or frame is None or not frame.size:
@@ -45,6 +46,8 @@ class LatestFrames:
                         self.publisher.clear()
                     if self.playback_fps:
                         break
+                    if self.operations and not read_failed:
+                        self.operations.acquisition_failed('frame_read_failed')
                     if not read_failed:
                         logging.warning('Frame acquisition failed; retrying. No sample produced.')
                     read_failed = True
@@ -57,6 +60,8 @@ class LatestFrames:
                         self.stop.wait(0.05)
                     continue
                 read_failed = False
+                if self.operations:
+                    self.operations.frame_acquired()
                 packet = (acquired, datetime.now(timezone.utc), frame)
                 if self.on_frame:
                     self.on_frame(acquired, packet[1])
