@@ -9,16 +9,18 @@
   <link rel="stylesheet" href="{% static 'crowd_app/user-ui.css' %}">
   <link rel="stylesheet" href="{% static 'crowd_app/live.css' %}">
   {% include 'crowd_app/communication_assets.html' %}
-  <script src="{% static 'crowd_app/live.js' %}" defer></script>
+  <script src="{% static 'crowd_app/live.js' %}?v=locations" defer></script>
 </head>
 <body class="public-page">
   <main class="container">
     {% url 'home' as home_url %}
     {% include 'crowd_app/user_header.html' with title_text='ライブ映像' subtitle_text='ラウンジの現在の様子' back_url=home_url %}
-    <section class="live-view" aria-label="ラウンジのライブ映像" data-frame-url="{% url 'live-frame' %}">
+    {% if selected_location %}
+    <section class="live-view" aria-label="ライブ映像" data-frame-url="{% url 'live-frame' %}?location={{ selected_location.pk }}">
       <canvas hidden role="img" aria-label="ラウンジ全体のモザイク映像"></canvas>
       <p role="status" class="live-status">接続中</p>
     </section>
+    {% else %}<p>場所が未登録です。</p>{% endif %}
     <noscript>映像を表示するにはJavaScriptを有効にしてください。</noscript>
   </main>
 </body>

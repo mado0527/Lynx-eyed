@@ -179,35 +179,23 @@ DB保存時のログは `.camera-runtime\logs\recording-*.log` に出力され�
 
 ## 詳細手順
 
-### 運用PCでモザイクのライブ映像を見る
+### 学生画面で場所別のモザイク映像を見る
 
-プロジェクトフォルダーでPowerShellを2つ開きます。既に人数計測を起動している場合は、そのプロセスを停止してから `--live` 付きで起動し直します。
-
-1つ目でDjangoを運用PC自身に限定して起動します。
+Djangoは学生端末から到達できる運用PCのアドレスで提供します。開発時に同じLANから確認する例です。
 
 ```powershell
-.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
+.\.venv\Scripts\python.exe manage.py runserver 0.0.0.0:8000
 ```
 
-2つ目でカメラを1回だけ開きます。教室232のレビューは検知用マスクなしです。以下はDB保存なしでYOLOと配信を試す例です。
+既に人数計測を実行中なら、そのプロセスを終了し、普段の起動コマンドに `--live --location-id` と対象場所のIDを指定して起動します。同じカメラへの取得プロセスは1つです。別のPowerShellで、DB保存せずに人数推論とライブを試す例です。
 
 ```powershell
-.\.venv\Scripts\python.exe tools\camera_preview.py --source "http://192.168.0.151:8080/?action=stream" --timeout 30 --measurement-window 5 --interval 10 --live --headless
+$streamUrl = Read-Host '現在YOLOで受信している配信URL'
+$locationId = [int](Read-Host '場所マスターのID')
+.\.venv\Scripts\python.exe tools\camera_preview.py --source $streamUrl --location-id $locationId --measurement-window 5 --interval 10 --timeout 8 --live --headless
 ```
 
-運用PCのブラウザーで [トップ画面](http://127.0.0.1:8000/) →「ライブ映像を見る」を開きます。直接開く場合は [ライブ映像](http://127.0.0.1:8000/live/) です。画面と画像取得用の `/live/frame/` はどちらも運用PCからの直接アクセス専用です。リバースプロキシへの公開は想定していません。
-
-**モザイクの調整**はカメラコマンドの `--mosaic-columns` で行います。初期値64は1280×720の入力で横64×縦36マスです。ブラウザーを実際に使う大きさで開き、座席の並びと人の移動が分かるか、手前に立った人の目鼻や一番近いPCの文字が読めないかを確認してください。細部が残る場合はカメラ側を停止し、同じコマンドに `--mosaic-columns 48` を追加して再確認します。値を小さくするほど粗くなります。これは配信用コピーの設定です。
-
-DB保存に切り替えるときは2つ目を `Ctrl+C` で停止します。上の「2. 通常運用」で教室232の場所IDを確認し、**IDが1の場合**は次のコマンドを使います。
-
-```powershell
-.\.venv\Scripts\python.exe tools\camera_preview.py --source "http://192.168.0.151:8080/?action=stream" --timeout 30 --measurement-window 5 --interval 60 --live --headless --save-db --location-id 1
-```
-
-人数は5秒の計測ごとに中央値を決め、保存完了から60秒待ちます。待機中も映像は動きます。カメラプロセスは最新の加工済みJPEGをメモリに1枚保持し、DjangoがPC内の127.0.0.1:18765から取得します。ブラウザーはDjangoにだけ接続します。新しい画像が3秒間届かなければ古い映像を隠し、自動で取得を再試行します。
-
-**終了**はカメラ側、Django側の順に各PowerShellで `Ctrl+C` を押します。カメラ側だけを停止すると、開いているページで「配信停止中」を確認できます。カメラ側を再起動するとページは自動で復帰します。実機のケーブル切断などでFFmpegの読み取りが戻らない場合も、カメラ側のプロセスを起動し直してください。
+通常運用では従来の `--save-db`、計測間隔、マスクや監視用IDを引き継ぎます。映像は全体をモザイク化し、最新JPEGを運用PCのメモリから配信します。学生はトップ画面の「ライブ映像を見る」から場所を選択します。カメラ配信が止まると古い画像は最大3秒で消え、同じURLの配信が戻ると自動再接続します。運用PCのブラウザーでは http://127.0.0.1:8000/live/ を使用できます。
 
 ### レビュー用：マスクなしで5秒間の中央値を使う
 

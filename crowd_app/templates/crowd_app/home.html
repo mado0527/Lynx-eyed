@@ -63,7 +63,7 @@
     </aside>
     <nav class="actions" aria-label="画面メニュー" data-screen-menu>
       <a href="{% url 'prediction' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}" class="action"><span aria-hidden="true">↗</span><span class="action-text">混雑予測グラフを見る</span></a>
-      <a href="{% url 'live' %}" class="action"><span aria-hidden="true">▣</span><span class="action-text">ライブ映像を見る</span></a>
+      <a href="{% url 'live' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}" class="action"><span aria-hidden="true">▣</span><span class="action-text">ライブ映像を見る</span></a>
       <a href="{% url 'help' %}" class="action"><span aria-hidden="true">ⓘ</span>ヘルプ</a>
       <a href="{% url 'management' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}" class="action admin-action"><span aria-hidden="true">⚙</span>管理者ページ</a>
     </nav>

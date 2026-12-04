@@ -117,9 +117,9 @@ class CameraWindowTests(unittest.TestCase):
             reader.close()
 
     def test_window_is_opt_in(self):
-        with patch('sys.argv', ['camera_preview.py']):
+        with patch('sys.argv', ['camera_preview.py', '--source', 'test.mjpeg']):
             self.assertIsNone(parse_args().measurement_window)
-        with patch('sys.argv', ['camera_preview.py', '--measurement-window', '5']):
+        with patch('sys.argv', ['camera_preview.py', '--source', 'test.mjpeg', '--measurement-window', '5']):
             args = parse_args()
             self.assertEqual(args.measurement_window, 5)
             self.assertFalse(args.save_db)

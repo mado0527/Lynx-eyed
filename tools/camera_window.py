@@ -18,6 +18,7 @@ class LatestFrames:
         self.capture = capture
         self.publisher = publisher
         self.on_frame = None
+        self.reopen = None
         self.playback_fps = playback_fps
         self.condition = Condition()
         self.stop = Event()
@@ -47,7 +48,13 @@ class LatestFrames:
                     if not read_failed:
                         logging.warning('Frame acquisition failed; retrying. No sample produced.')
                     read_failed = True
-                    self.stop.wait(0.05)
+                    if self.reopen:
+                        with self.condition:
+                            self.packet = None
+                        if not self.stop.wait(1):
+                            self.reopen()
+                    else:
+                        self.stop.wait(0.05)
                     continue
                 read_failed = False
                 packet = (acquired, datetime.now(timezone.utc), frame)

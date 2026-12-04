@@ -389,7 +389,7 @@ class MockupScreenTests(TestCase):
             if name == 'prediction':
                 self.assertContains(response, '予測データがありません')
             elif name == 'live':
-                self.assertContains(response, '接続中')
+                self.assertContains(response, '場所が未登録です')
             elif name == 'help':
                 self.assertContains(response, '未実装')
             self.assertContains(response, 'name="viewport"')

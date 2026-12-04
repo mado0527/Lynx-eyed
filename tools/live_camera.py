@@ -6,7 +6,7 @@ import time
 
 import cv2
 
-from crowd_app.live_frames import MAX_AGE, MAX_BYTES, RELAY_HOST, RELAY_PORT
+from crowd_app.live_frames import MAX_AGE, MAX_BYTES, RELAY_HOST, relay_port
 
 
 def mosaic_jpeg(frame, columns):
@@ -28,7 +28,7 @@ class FrameHandler(BaseHTTPRequestHandler):
     timeout = 1
 
     def do_GET(self):
-        if (self.path != '/frame' or self.headers.get('X-Lynx-Reader') != 'django'
+        if (self.path != f'/frame/{self.server.publisher.location_id}' or self.headers.get('X-Lynx-Reader') != 'django'
                 or self.headers.get('Host') != f'{RELAY_HOST}:{self.server.server_port}'):
             self.send_error(403)
             return
@@ -36,6 +36,7 @@ class FrameHandler(BaseHTTPRequestHandler):
         self.send_response(200 if current else 204)
         self.send_header('Cache-Control', 'no-store')
         if current:
+            self.send_header('X-Lynx-Location', str(self.server.publisher.location_id))
             acquired, jpeg = current
             self.send_header('X-Lynx-Captured', str(acquired))
             self.send_header('Content-Type', 'image/jpeg')
@@ -53,13 +54,14 @@ class LocalRelay(ThreadingHTTPServer):
 
 
 class LivePublisher:
-    def __init__(self, columns, port=RELAY_PORT):
+    def __init__(self, columns, location_id=1, port=None):
+        self.location_id = location_id
         self.columns = columns
         self.lock = Lock()
         self.stop = Event()
         self.pending = self.processed = None
         self.generation = 0
-        self.server = LocalRelay((RELAY_HOST, port), FrameHandler)
+        self.server = LocalRelay((RELAY_HOST, relay_port(location_id) if port is None else port), FrameHandler)
         self.server.publisher = self
         self.worker = Thread(target=self._encode, name='live-mosaic')
         self.listener = Thread(target=self.server.serve_forever, name='live-relay')

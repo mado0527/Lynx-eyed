@@ -135,7 +135,7 @@ GRANT ALL PRIVILEGES ON lounge_db.* TO 'lynx_dev'@'127.0.0.1';
 | `/prediction-graph/` | 当日の予測・実測グラフ | `prediction_graph()` |
 | `/weekly-graph/` | 曜日別平均人数 | `weekly_graph()` |
 | `/help/` | 使い方 | `information_page()` |
-| `/live/` | 運用PC専用のモザイク映像と配信状態 | `live.py` の `live_page()`、`live_frame()` |
+| `/live/` | 場所別の学生向けモザイク映像と配信状態 | `live.py` の `live_page()`、`live_frame()` |
 | `/management/` | 管理者ダッシュボード | `management.py` |
 | `/device-management/` | 端末・カメラ情報 | `device_management()` |
 | `/admin/` | データ編集 | `admin.py` |

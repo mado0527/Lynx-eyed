@@ -1,5 +1,6 @@
 (() => {
   const viewer = document.querySelector('[data-frame-url]');
+  if (!viewer) return;
   const canvas = viewer.querySelector('canvas');
   const context = canvas.getContext('2d');
   const status = viewer.querySelector('[role=status]');
@@ -38,9 +39,9 @@
       canvas.hidden = false;
       state('配信中');
       clearTimeout(expiryTimer);
-      expiryTimer = setTimeout(() => hide('配信停止中'), remaining);
+      expiryTimer = setTimeout(() => hide('映像を取得できません'), remaining);
     } catch {
-      if (active === request) hide('配信停止中');
+      if (active === request) hide('映像を取得できません');
     } finally {
       bitmap?.close();
       clearTimeout(timeout);

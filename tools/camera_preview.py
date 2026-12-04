@@ -25,12 +25,12 @@ def parse_args():
     parser.add_argument('--select-mask', type=Path, help='Interactively select rectangles and create a NEW JSON file; no DB writes')
     parser.add_argument('--confirm-mask-in-terminal', action='store_true', help='Confirm selected rectangles in PowerShell instead of using S in the image window')
     parser.add_argument('--compare-mask', action='store_true', help='Compare identical frame before/after masking; local evidence only, NEVER DB')
-    parser.add_argument('--source', default='http://192.168.0.151:8080/?action=stream')
+    parser.add_argument('--source', default=os.environ.get('LYNX_CAMERA_SOURCE'))
     parser.add_argument('--image', type=Path, help='Local demo image; process once, NEVER write DB')
     parser.add_argument('--capture-only', action='store_true', help='Verify frame acquisition without loading YOLO')
     parser.add_argument('--headless', action='store_true', help='Verify without opening a preview window')
     parser.add_argument('--live', action='store_true', help='Share the latest mosaic with the local Django /live/ page')
-    parser.add_argument('--mosaic-columns', type=int, default=64, help='Maximum mosaic columns (8-128); fewer = stronger')
+    parser.add_argument('--mosaic-columns', type=int, default=224, help='Maximum mosaic columns (8-256); fewer = stronger')
     parser.add_argument('--max-frames', type=int, default=0, help='Stop after N successful frames; 0 means continuous')
     parser.add_argument('--timeout', type=float, default=8, help='Stream open/read timeout in seconds')
     parser.add_argument('--conf', type=float, default=0.25, help='Person confidence threshold')
@@ -50,13 +50,17 @@ def parse_args():
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--model', type=Path, default=ROOT / '.camera-runtime' / 'models' / 'yolo11n.pt')
     args = parser.parse_args()
+    if not args.image and not args.source:
+        parser.error('Specify --source or set LYNX_CAMERA_SOURCE to the configured camera input.')
+    if args.live and (not args.location_id or args.location_id < 1 or args.save_changes):
+        parser.error('--live requires a positive --location-id and does not save images.')
     if args.camera_id is not None or args.device_id is not None:
         if not (args.camera_id and args.device_id and args.location_id and args.save_db
-                and args.source.lower().startswith(('http://', 'https://', 'rtsp://'))
+                and args.source and args.source.lower().startswith(('http://', 'https://', 'rtsp://'))
                 and not (args.image or args.compare_mask or args.select_mask or args.capture_only)):
             parser.error('Camera monitoring requires a live stream, --save-db, --camera-id, --device-id and --location-id.')
-    if not 8 <= args.mosaic_columns <= 128:
-        parser.error('--mosaic-columns must be between 8 and 128')
+    if not 8 <= args.mosaic_columns <= 256:
+        parser.error('--mosaic-columns must be between 8 and 256')
     if args.live and (args.select_mask or args.compare_mask or args.image):
         parser.error('--live requires a camera or video source in preview or measurement mode')
     if args.measurement_window is not None:
@@ -150,7 +154,7 @@ def run(args):
         if getattr(args, 'live', False):
             from tools.live_camera import LivePublisher
             try:
-                publisher = LivePublisher(args.mosaic_columns)
+                publisher = LivePublisher(args.mosaic_columns, location_id=args.location_id)
             except OSError:
                 logging.error('Cannot start local live relay (port in use or unavailable). Camera not opened.')
                 return 1
@@ -194,18 +198,28 @@ def _run(args, publisher=None):
                      recorder.location.pk, recorder.location.name, args.interval)
     timeout_ms = int(args.timeout * 1000)
     logging.info('Opening input (DB writes %s)', 'enabled' if recorder else 'disabled')
-    capture = ImageInput(image_path) if image_path else cv2.VideoCapture(args.source, cv2.CAP_FFMPEG, [
+    capture_options = [
         cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, timeout_ms,
         cv2.CAP_PROP_READ_TIMEOUT_MSEC, timeout_ms,
-    ])
+    ]
+    capture = ImageInput(image_path) if image_path else cv2.VideoCapture(args.source, cv2.CAP_FFMPEG, capture_options)
+    reconnect = publisher is not None and '://' in args.source
+
+    def reopen():
+        capture.release()
+        return capture.open(args.source, cv2.CAP_FFMPEG, capture_options)
     status = 'DB ENABLED' if recorder else 'NO DB SAVE'
     window = f'Lynx-eyed | Person preview | {status} | Q / Esc to stop'
     reader = None
     try:
-        if not capture.isOpened():
+        if not reconnect and not capture.isOpened():
             logging.error('%s: Input open failed. No count produced; nothing saved.', COMMUNICATION_ERROR_MESSAGE)
             return 1
         ok, frame = capture.read()
+        while reconnect and (not ok or frame is None or not frame.size):
+            time.sleep(1)
+            if reopen():
+                ok, frame = capture.read()
         if not ok or frame is None or not frame.size:
             logging.error('%s: First frame acquisition failed. Nothing saved.', COMMUNICATION_ERROR_MESSAGE)
             return 1
@@ -240,6 +254,8 @@ def _run(args, publisher=None):
                     logging.error('Cannot pace this recording: missing frame rate.')
                     return 1
             reader = LatestFrames(capture, playback_fps, publisher)
+            if reconnect:
+                reader.reopen = reopen
             if monitor:
                 reader.on_frame = monitor.acquired
             if not playback_fps:
@@ -315,6 +331,8 @@ def _run(args, publisher=None):
                 break
             if reader is not None:
                 packet = reader.take(args.timeout)
+                while reconnect and packet is None and not reader.ended:
+                    packet = reader.take(args.timeout)
                 if packet is None:
                     if reader.ended and reader.playback_fps:
                         break

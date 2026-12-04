@@ -31,7 +31,7 @@ class LiveCameraTests(unittest.TestCase):
     def test_relay_replaces_frames_expires_by_capture_time_and_recovers(self):
         frame = np.full((32, 64, 3), 40, np.uint8)
         with LivePublisher(16, port=0) as publisher, patch.object(live_frames, 'RELAY_PORT', publisher.server.server_port):
-            self.assertIsNone(live_frames.read_frame())
+            self.assertIsNone(live_frames.read_frame(1))
             # A browser cannot fetch the private relay directly.
             conn = HTTPConnection('127.0.0.1', publisher.server.server_port, timeout=1)
             try:
@@ -41,17 +41,19 @@ class LiveCameraTests(unittest.TestCase):
                 conn.close()
             publisher.offer(time.monotonic(), frame)
             self.wait_for(publisher.latest)
-            first = live_frames.read_frame()[0]
-            self.assertEqual(live_frames.read_frame()[0], first)
+            first = live_frames.read_frame(1)[0]
+            # Even when a different location maps to this port it cannot read the frame.
+            self.assertIsNone(live_frames.read_frame(10001))
+            self.assertEqual(live_frames.read_frame(1)[0], first)
             with patch('tools.live_camera.mosaic_jpeg', side_effect=ValueError):
                 publisher.offer(time.monotonic(), frame)
                 self.wait_for(lambda: publisher.latest() is None)
-                self.assertIsNone(live_frames.read_frame())
+                self.assertIsNone(live_frames.read_frame(1))
             publisher.offer(time.monotonic(), frame + 100)
             self.wait_for(publisher.latest)
-            self.assertNotEqual(live_frames.read_frame()[0], first)
+            self.assertNotEqual(live_frames.read_frame(1)[0], first)
             with patch('time.monotonic', return_value=time.monotonic() + live_frames.MAX_AGE + 1):
-                self.assertIsNone(live_frames.read_frame())
+                self.assertIsNone(live_frames.read_frame(1))
 
     def test_disconnect_during_encode_cannot_republish_old_frame(self):
         started, resume = Event(), Event()
