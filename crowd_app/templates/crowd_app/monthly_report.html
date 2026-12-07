@@ -1,0 +1,38 @@
+{% load static l10n %}
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>月次レポート | Lynx-eyed</title><link rel="stylesheet" href="{% static 'crowd_app/management.css' %}?v=monthly-navigation"></head>
+<body><main class="management-page">
+<header class="management-header"><a class="back-button" href="{% url 'management' %}?month={{ month|date:'Y-m' }}{% if selected %}&amp;location={{ selected.pk }}{% endif %}" aria-label="管理者ダッシュボードへ">←</a><h1>月次レポート</h1></header>
+{% if selected %}
+<form class="management-context" method="get">
+<label>場所 <select name="location">{% for loc in locations %}<option value="{{ loc.pk }}"{% if loc == selected %} selected{% endif %}>{{ loc.name }}</option>{% endfor %}</select></label>
+<label>対象年月 <input type="month" required name="month" min="1900-01" max="{{ current|date:'Y-m' }}" value="{{ month|date:'Y-m' }}"></label>
+<button type="submit">表示</button>
+{% if perms.crowd_app.add_monthlyreport or perms.crowd_app.change_monthlyreport %}
+<button type="submit" formmethod="post" name="csrfmiddlewaretoken" value="{{ csrf_token }}">レポートを作成</button>
+{% endif %}</form>
+<section class="management-card monthly-card">
+<div class="report-heading"><h2>{{ selected.name }} ／ {{ month|date:'Y年n月' }}</h2></div>
+{% if no_data %}<p class="notice">対象月の計測データがありません{% if report %}。前回保存した結果を表示します。{% endif %}</p>{% endif %}
+{% if report %}
+{% if report.generated_at %}<p class="report-caption">集計日時 {{ report.generated_at|date:'Y/m/d H:i:s' }}（日本時間）・カメラ実測</p>{% endif %}
+<div class="report-metrics saved-report-metrics"><div class="metric blue"><strong>{% if report.avg_utilization != None %}{{ report.avg_utilization|floatformat:1 }}%{% else %}算出不可{% endif %}</strong><span>平均利用率</span></div>
+<div class="metric orange"><strong>{{ report.max_users }}人</strong><span>月内の最大同時利用者数</span></div></div>
+{% if days %}<h3>日ごとの平均利用人数（人）</h3>
+{% localize off %}<svg class="saved-report-chart" width="100%" height="202" role="group" aria-label="日ごとの平均利用人数。点のない日は未計測です。">
+{% for tick in ticks %}<rect x="9%" y="{{ tick.y }}" width="87%" height="0.8" fill="#e5e7eb"/>
+<text x="9%" dx="-6" y="{{ tick.y }}" dy="4" text-anchor="end">{{ tick.value }}</text>{% endfor %}
+{% for p in days %}{% if p.value != None %}
+{% if p.previous %}<line x1="{{ p.previous.x }}%" y1="{{ p.previous.y }}" x2="{{ p.x }}%" y2="{{ p.y }}" stroke="#2563eb" stroke-width="2"/>{% endif %}
+<g class="daily-reading" tabindex="0" aria-label="{{ p.day }}日 平均{{ p.value|floatformat:1 }}人">
+<circle cx="{{ p.x }}%" cy="{{ p.y }}" r="4" fill="#1d4ed8" stroke="transparent" stroke-width="10"/>
+<text class="reading-label{% if measured_days <= 7 %} always-visible{% endif %}" x="{{ p.x }}%" y="{{ p.y }}" dy="{% if p.day|divisibleby:2 and p.y < 146 %}18{% else %}-10{% endif %}" text-anchor="{% if p.day > 26 %}end{% elif p.day < 4 %}start{% else %}middle{% endif %}">{% if measured_days > 7 %}{{ p.day }}日 · {% endif %}{{ p.value|floatformat:-1 }}</text>
+</g>{% endif %}
+{% if p.label %}<text x="{{ p.x }}%" y="192" text-anchor="middle">{{ p.day }}日</text>{% endif %}{% endfor %}</svg>{% endlocalize %}
+<p class="report-caption">{{ month|date:'n月' }}の計測日数：{{ measured_days }}日／{{ days|length }}日。点のない日は未計測です。</p>
+<details class="report-details"><summary>日別の人数一覧</summary><table><thead><tr><th>日付</th><th>平均利用人数</th></tr></thead><tbody>{% for p in days %}<tr><th>{{ p.day }}日</th><td>{% if p.value != None %}{{ p.value|floatformat:1 }}人{% else %}未計測{% endif %}</td></tr>{% endfor %}</tbody></table></details>
+{% else %}<p>この旧形式のレポートには日別グラフが保存されていません。</p>{% endif %}
+{% elif not no_data %}<p>この場所・年月のレポートは未作成です。</p>{% endif %}
+</section>{% else %}<p class="notice">場所が未登録です。</p>{% endif %}
+</main><script src="{% static 'crowd_app/report-points.js' %}" defer></script></body></html>

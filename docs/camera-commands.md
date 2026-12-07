@@ -159,13 +159,17 @@ DB保存ありのコマンドでは計測後に約5分間待機し、その間�
 
 ### 端末・カメラの運用ログ
 
-カメラ監視ログは運用PCのローカルに日単位で保存します。既定の保存場所はリポジトリ直下の `.camera-runtime\logs\camera-operations.log` です。日付が変わると `camera-operations.log.YYYY-MM-DD` に切り替わり、既定で14世代を保持します（現在のログに加え最大14個の日次ファイル）。保存先や世代数は起動時に変更できます。`--log-backup-count 0` はローテーション後の旧ログを保持しません。
+カメラ監視ログは運用PCのローカルに日単位で保存します。既定の保存場所はリポジトリ直下の `.camera-runtime\logs\camera-operations.log` です。日付が変わると `camera-operations.log.YYYY-MM-DD` に切り替わり、既定で14世代を保持します（現在のログに加え最大14個の日次ファイル）。保存先や世代数は起動時に変更できます。`--log-backup-count 0` は退避ログを自動削除しません。
 
 ```powershell
-.\.venv\Scripts\python.exe tools\camera_preview.py --source "http://192.168.0.151:8080/?action=stream" --timeout 30 --save-db --location-id 1 --terminal-id "OPS-PC-01" --camera-id "USB-C270-232" --log-backup-count 30
+$streamUrl = Read-Host '運用中の配信URL'
+$locationId = [int](Read-Host '場所マスターのID')
+.\.venv\Scripts\python.exe tools\camera_preview.py --source $streamUrl --timeout 30 --measurement-window 5 --interval 10 --live --location-id $locationId --terminal-id "OPS-PC-01" --log-camera-id "USB-C270-232" --log-backup-count 30
 ```
 
-`--terminal-id` は省略時に運用PCのWindowsコンピューター名、`--camera-id` は省略時に映像入力から生成した安定IDになります。複数の配信元を区別しやすくするには、上記例のように固定IDを指定してください。入力URLそのものや認証情報は運用ログへ記録しません。IDを環境変数で設定する場合は `LYNX_TERMINAL_ID`、`LYNX_CAMERA_ID`、`LYNX_CAMERA_LOG_DIR`、`LYNX_CAMERA_LOG_BACKUP_COUNT` を使えます。`--log-dir` でも保存先を指定できます。
+この例ではYOLOプレビューと学生向けモザイク配信を同じ取得処理で動かし、運用イベントをローカルに記録します。人数をDBに保存するときは `--save-db` を追加します。端末情報管理への報告には、従来どおり登録済みの `--device-id` と `--camera-id` を併用します。
+
+`--terminal-id` は省略時に運用PCのWindowsコンピューター名、ログ用の `--log-camera-id` は省略時に登録カメラID、LYNX_CAMERA_ID、入力元の識別子の順で決まります。複数の配信元を区別しやすくするには、上記例のように固定IDを指定してください。入力URLそのものや認証情報は運用ログへ記録しません。IDを環境変数で設定する場合は `LYNX_TERMINAL_ID`、`LYNX_CAMERA_ID`、`LYNX_CAMERA_LOG_DIR`、`LYNX_CAMERA_LOG_BACKUP_COUNT` を使えます。`--log-dir` でも保存先を指定できます。
 
 切断時は受信側で確認できた「映像取得失敗」と「通信エラー」を各1回記録します。同じ失敗が続く間は繰り返しません。受信プロセスが終了した場合、差し直し後などに再起動し、新しいフレームを取得できると「復旧」を記録します。人が0人でもフレーム取得に成功していれば正常取得です。端末・カメラごとの障害状態ファイルも同じログフォルダーに置き、手動再起動をまたいで復旧を判定します。
 
@@ -203,6 +207,58 @@ Web画面も、DBとの通信失敗時には同じ文言を表示します。開
 DB保存時のログは `.camera-runtime\logs\recording-*.log` に出力されます。
 
 ## 詳細手順
+
+### 学生画面で場所別のモザイク映像を見る
+
+Djangoは学生端末から到達できる運用PCのアドレスで提供します。開発時に同じLANから確認する例です。
+
+```powershell
+.\.venv\Scripts\python.exe manage.py runserver 0.0.0.0:8000
+```
+
+既に人数計測を実行中なら、そのプロセスを終了し、普段の起動コマンドに `--live --location-id` と対象場所のIDを指定して起動します。同じカメラへの取得プロセスは1つです。別のPowerShellで、DB保存せずに人数推論とライブを試す例です。
+
+```powershell
+$streamUrl = Read-Host '現在YOLOで受信している配信URL'
+$locationId = [int](Read-Host '場所マスターのID')
+.\.venv\Scripts\python.exe tools\camera_preview.py --source $streamUrl --location-id $locationId --measurement-window 5 --interval 10 --timeout 8 --live --headless
+```
+
+通常運用では従来の `--save-db`、計測間隔、マスクや監視用IDを引き継ぎます。映像は全体をモザイク化し、最新JPEGを運用PCのメモリから配信します。学生はトップ画面の「ライブ映像を見る」から場所を選択します。カメラ配信が止まると古い画像は最大3秒で消え、同じURLの配信が戻ると自動再接続します。運用PCのブラウザーでは http://127.0.0.1:8000/live/ を使用できます。
+
+### レビュー用：マスクなしで5秒間の中央値を使う
+
+レビューではカメラ映像全体を対象に人数を計測します。以下の2つのコマンドはどちらもマスクなしで、そのまま実行できます。`--measurement-window 5` を付けると、約5秒間に運用PCが処理できたフレームから代表人数を決めます。省略すると従来の1フレーム方式です。
+
+まずDB保存なしで試します。次の例は5秒間計測し、終了から10秒待って次の計測を始めます。
+
+```powershell
+.\.venv\Scripts\python.exe tools\camera_preview.py --source "http://192.168.0.151:8080/?action=stream" --timeout 30 --measurement-window 5 --interval 10
+```
+
+`Measurement: valid=5 elapsed=5.01s min=6 median=6 max=7 adopted=6` なら、有効5枚の代表人数は6人です。成功した0人も含め、中央値が6.5なら7人を採用します。取得・推論に失敗したフレームは除外し、有効3枚未満の回は `adopted=missing` と表示して保存を見送ります。期限までに始めた最後の推論は完了を待つため、所要時間は5秒を超える場合があります。
+
+確認後はプレビューをQで停止します。教室232の場所IDが1の運用PCで、計測終了・保存完了から60秒待つ場合は次を実行します。
+
+```powershell
+.\.venv\Scripts\python.exe tools\camera_preview.py --source "http://192.168.0.151:8080/?action=stream" --timeout 30 --measurement-window 5 --interval 60 --save-db --location-id 1
+```
+
+保存は有効な計測1回につき1件で、計測日時は最後に推論が成功したフレームをPCが取得した時刻です。`--interval` の既定値は300秒です。ブラウザー側の自動更新間隔は別の設定です。
+
+### 1フレームと5秒中央値を比較する（録画・DB保存なし）
+
+同じ録画の各5秒区間について、最初の1フレームと最大10フレームの中央値を比較します。
+動画パスは実際のファイル名へ置き換えてください。
+
+```powershell
+.\.venv\Scripts\python.exe tools\compare_camera_counts.py --video ".camera-runtime\videos\232-review.mp4" --max-windows 12
+```
+
+結果フォルダの `truth-template.csv` に目視で確認した実人数を記入し、推論なしで再集計できます。
+実人数が未記入なら誤差を0として扱わず、未評価にします。
+運用中のカメラ処理・MySQLは変更しません。実時間の5秒待機や通信の遅延は別の検証です。
+詳しくは [1フレームと5秒中央値の比較](camera-count-comparison.md) を参照してください。
 
 - [映像取得・人数検知](camera-preview.md)
 - [DB保存](camera-recording.md)

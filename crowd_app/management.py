@@ -16,6 +16,7 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 
 from .models import CameraInfo, CrowdLog, LocationMaster
+from .monitoring import camera_states
 
 DASHBOARD_PERMISSIONS = ('crowd_app.view_locationmaster', 'crowd_app.view_crowdlog')
 
@@ -86,6 +87,48 @@ def month_link(month, location):
     return reverse('management') + '?' + urlencode(query)
 
 
+def month_bounds(month):
+    next_month = date(month.year + (month.month == 12), month.month % 12 + 1, 1)
+    zone = timezone.get_current_timezone()
+    start = timezone.make_aware(datetime.combine(month, time.min), zone)
+    end = timezone.make_aware(datetime.combine(next_month, time.min), zone)
+    return start, end
+
+
+def monthly_totals(records, month):
+    per_day = defaultdict(lambda: {'sum': 0, 'samples': 0})
+    sample_count, max_count, rate_sum, rate_count = 0, None, 0, 0
+    for at, count, rate in records.values_list('recorded_at', 'user_count', 'crowd_rate').iterator():
+        bucket = per_day[timezone.localtime(at).day]
+        bucket['sum'] += count
+        bucket['samples'] += 1
+        sample_count += 1
+        max_count = count if max_count is None else max(max_count, count)
+        if rate is not None and math.isfinite(rate) and rate >= 0:
+            rate_sum += rate
+            rate_count += 1
+    average_rate = rate_sum / rate_count if rate_count else None
+    maximum_daily = max((row['sum'] / row['samples'] for row in per_day.values()), default=0)
+    ceiling = max(40, math.ceil(maximum_daily / 20) * 20)
+    days = []
+    last_day = calendar.monthrange(month.year, month.month)[1]
+    for day in range(1, last_day + 1):
+        row = per_day.get(day)
+        average = row['sum'] / row['samples'] if row else None
+        days.append({'day': day, 'average': average, 'measured': row is not None,
+                     'height': average / ceiling * 100 if average is not None else 0,
+                     'samples': row['samples'] if row else 0,
+                     'label': day in (1, last_day) or (day % 5 == 0 and last_day - day >= 3),
+                     'compact_label': day in (1, 10, 20, last_day)})
+    return dict(average_rate=average_rate, max_count=max_count, sample_count=sample_count,
+                rate_count=rate_count, daily_points=days, measured_days=len(per_day), y_ticks=[ceiling, ceiling / 2, 0])
+
+
+def monthly_camera_records(location, start, end, now):
+    return CrowdLog.objects.filter(location=location, source='camera', user_count__gte=0,
+        recorded_at__gte=start, recorded_at__lt=end, recorded_at__lte=now)
+
+
 @never_cache
 @management_required
 def dashboard(request):
@@ -110,49 +153,20 @@ def dashboard(request):
             invalid_month = True
     next_month = date(month.year + (month.month == 12), month.month % 12 + 1, 1)
     previous_month = date(month.year - (month.month == 1), (month.month - 2) % 12 + 1, 1)
-    zone = timezone.get_current_timezone()
-    start = timezone.make_aware(datetime.combine(month, time.min), zone)
-    end = timezone.make_aware(datetime.combine(next_month, time.min), zone)
-    latest = None
-    per_day = defaultdict(lambda: {'sum': 0, 'samples': 0})
-    sample_count, max_count, rate_sum, rate_count = 0, None, 0, 0
-    if selected:
-        latest = CrowdLog.objects.filter(location=selected, recorded_at__lte=now).order_by('-recorded_at', '-log_id').first()
-        records = CrowdLog.objects.filter(location=selected, recorded_at__gte=start, recorded_at__lt=end, recorded_at__lte=now)
-        for at, count, rate in records.values_list('recorded_at', 'user_count', 'crowd_rate').iterator():
-            bucket = per_day[timezone.localtime(at).day]
-            bucket['sum'] += count
-            bucket['samples'] += 1
-            sample_count += 1
-            max_count = count if max_count is None else max(max_count, count)
-            if rate is not None and math.isfinite(rate):
-                rate_sum += rate
-                rate_count += 1
-    average_rate = rate_sum / rate_count if rate_count else None
-    maximum_daily = max((row['sum'] / row['samples'] for row in per_day.values()), default=0)
-    ceiling = max(40, math.ceil(maximum_daily / 20) * 20)
-    days = []
-    last_day = calendar.monthrange(month.year, month.month)[1]
-    for day in range(1, last_day + 1):
-        row = per_day.get(day)
-        average = row['sum'] / row['samples'] if row else None
-        days.append({'day': day, 'average': average, 'measured': row is not None,
-                     'height': average / ceiling * 100 if average is not None else 0,
-                     'samples': row['samples'] if row else 0,
-                     'label': day in (1, last_day) or (day % 5 == 0 and last_day - day >= 3),
-                     'compact_label': day in (1, 10, 20, last_day)})
+    start, end = month_bounds(month)
+    latest = CrowdLog.objects.filter(location=selected, recorded_at__lte=now).order_by('-recorded_at', '-log_id').first() if selected else None
+    records = monthly_camera_records(selected, start, end, now)
+    totals = monthly_totals(records, month)
     can_view_cameras = request.user.has_perm('crowd_app.view_camerainfo')
-    cameras = CameraInfo.objects.filter(location=selected).order_by('camera_id') if selected and can_view_cameras else []
+    cameras = CameraInfo.objects.select_related('report', 'device__report').filter(location=selected).order_by('camera_id') if selected and can_view_cameras else []
     can_view_devices = request.user.has_perm('crowd_app.view_deviceinfo')
     return render(request, 'crowd_app/management_dashboard.html', {
         'locations': locations, 'selected_location': selected, 'invalid_location': invalid_location,
-        'month': month, 'month_end': date(month.year, month.month, len(days)),
-        'invalid_month': invalid_month, 'latest': latest, 'average_rate': average_rate,
-        'sample_count': sample_count, 'rate_count': rate_count, 'max_count': max_count,
-        'daily_points': days, 'y_ticks': [ceiling, ceiling / 2, 0],
+        'month': month, 'month_end': date(month.year, month.month, len(totals['daily_points'])),
+        'invalid_month': invalid_month, 'latest': latest, 'as_of': now, **totals,
         'previous_url': month_link(previous_month, selected) if previous_month.year >= 1900 else None,
         'next_url': month_link(next_month, selected) if next_month <= today.replace(day=1) else None,
-        'can_view_cameras': can_view_cameras, 'cameras': cameras,
+        'can_view_cameras': can_view_cameras, 'cameras': camera_states(cameras, timezone.now()),
         'can_view_devices': can_view_devices, 'can_access_devices': can_view_devices or can_view_cameras,
         'can_manage_data': request.user.has_module_perms('crowd_app'),
     })

@@ -41,22 +41,22 @@ class LocationMaster(models.Model):
 class DeviceInfo(models.Model):
     device_id = models.AutoField(primary_key=True, verbose_name="端末ID")
     name = models.CharField(max_length=100, verbose_name="端末名")
-    cpu_usage = models.FloatField(verbose_name="CPU使用率(%)")
-    storage_usage = models.FloatField(verbose_name="ストレージ使用率(%)")
+    cpu_usage = models.FloatField(null=True, editable=False, verbose_name="CPU使用率(%)")
+    storage_usage = models.FloatField(null=True, editable=False, verbose_name="ストレージ使用率(%)")
     
     NETWORK_CHOICES = (
         (0, '接続'),
         (1, '切断'),
     )
-    network_status = models.IntegerField(choices=NETWORK_CHOICES, verbose_name="ネットワーク状態")
-    checked_at = models.DateTimeField(verbose_name="確認日時")
+    network_status = models.IntegerField(choices=NETWORK_CHOICES, null=True, editable=False, verbose_name="ネットワーク状態")
+    checked_at = models.DateTimeField(null=True, editable=False, verbose_name="確認日時")
 
     class Meta:
         db_table = 'device_info'
         verbose_name = '端末情報'
 
     def __str__(self):
-        return f"{self.name} ({self.get_network_status_display()})"
+        return self.name
 
 
 # 4. カメラ情報テーブル (camera_info)
@@ -83,7 +83,7 @@ class CameraInfo(models.Model):
         (1, '異常'),
         (2, '不通'),
     )
-    status = models.IntegerField(choices=STATUS_CHOICES, verbose_name="稼働状態")
+    status = models.IntegerField(choices=STATUS_CHOICES, null=True, editable=False, verbose_name="稼働状態")
     installed_at = models.DateTimeField(verbose_name="設置日時")
 
     class Meta:
@@ -154,16 +154,27 @@ class CrowdLog(models.Model):
 
 
 # 6. 混雑予測情報テーブル (crowd_prediction)
+class PredictionRun(models.Model):
+    location = models.ForeignKey(LocationMaster, on_delete=models.CASCADE)
+    run_key = models.CharField(max_length=100)
+    generated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['location', 'run_key'], name='unique_location_prediction_run')]
+
+
 class CrowdPrediction(models.Model):
     prediction_id = models.AutoField(primary_key=True, verbose_name="予測ID")
     location = models.ForeignKey(
         LocationMaster, on_delete=models.CASCADE, db_column='location_id', verbose_name="場所ID"
     )
-    expected_count = models.IntegerField(verbose_name="予測利用者数")
-    predicted_at = models.DateTimeField(verbose_name="予測日時")
+    expected_count = models.DecimalField(max_digits=12, decimal_places=1, verbose_name="予測利用者数")
+    predicted_at = models.DateTimeField(verbose_name="予測対象の開始日時")
+    run = models.ForeignKey(PredictionRun, null=True, editable=False, on_delete=models.CASCADE)
 
     class Meta:
         db_table = 'crowd_prediction'
+        constraints = [models.UniqueConstraint(fields=['run', 'predicted_at'], name='unique_prediction_run_target')]
         verbose_name = '混雑予測情報'
 
 
@@ -212,13 +223,42 @@ class MonthlyReport(models.Model):
         LocationMaster, on_delete=models.CASCADE, db_column='location_id', verbose_name="場所ID"
     )
     admin = models.ForeignKey(
-        AdminInfo, on_delete=models.CASCADE, db_column='admin_id', verbose_name="管理者ID"
+        AdminInfo, on_delete=models.CASCADE, db_column='admin_id', verbose_name="管理者ID", null=True, blank=True
     )
     summary_month = models.DateTimeField(verbose_name="集計対象月")
-    avg_utilization = models.FloatField(verbose_name="平均利用率(%)")
+    avg_utilization = models.FloatField(verbose_name="平均利用率(%)", null=True)
+    report_month = models.DateField(null=True, editable=False)
+    daily_averages = models.JSONField(null=True, editable=False)
+    generated_at = models.DateTimeField(null=True, editable=False)
+    generated_by = models.ForeignKey('auth.User', null=True, editable=False, on_delete=models.SET_NULL)
     max_users = models.IntegerField(verbose_name="最大利用者数")
     total_creations = models.IntegerField(default=1, verbose_name="総作成回数")
 
     class Meta:
         db_table = 'monthly_report'
+        constraints = [models.UniqueConstraint(fields=['location', 'report_month'], name='unique_saved_monthly_report')]
         verbose_name = '月次レポート'
+
+
+class ForecastSummary(models.Model):
+    fingerprint = models.CharField(max_length=64, primary_key=True)
+    target_date = models.DateField(db_index=True)
+    choices = models.JSONField()
+    result = models.TextField(default='')
+    available_at = models.DateTimeField(db_index=True)
+
+
+class DeviceReport(models.Model):
+    device = models.OneToOneField(DeviceInfo, primary_key=True, related_name='report', on_delete=models.CASCADE)
+    reported_at = models.DateTimeField()
+    cpu = models.FloatField(null=True)
+    drive = models.CharField(max_length=8, blank=True)
+    storage = models.FloatField(null=True)
+
+
+class CameraReport(models.Model):
+    camera = models.OneToOneField(CameraInfo, primary_key=True, related_name='report', on_delete=models.CASCADE)
+    device = models.ForeignKey(DeviceInfo, on_delete=models.CASCADE)
+    location = models.ForeignKey(LocationMaster, on_delete=models.CASCADE)
+    started_at = models.DateTimeField()
+    frame_at = models.DateTimeField(null=True)

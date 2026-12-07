@@ -90,6 +90,7 @@ class CameraOperations:
         if self.failed:
             self._event("recovered", detail="new_frame_acquired")
             self.failed = False
+            self.acquisition_error_logged = False
             self._save_state("healthy")
         elif not self.initial_frame_seen:
             self._event("initial_frame_acquired")

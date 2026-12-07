@@ -255,6 +255,25 @@ class CameraOperationsTests(unittest.TestCase):
         self.assertNotIn("password", identifier)
         self.assertNotIn("private", identifier)
 
+    def test_shared_capture_repeated_failure_and_live_recovery(self):
+        from tools.camera_window import LatestFrames
+        frame = SimpleNamespace(size=18)
+        with tempfile.TemporaryDirectory() as directory:
+            ops = CameraOperations(Path(directory), 'pc', 'camera')
+            capture = unittest.mock.Mock()
+            reader = LatestFrames(capture)
+            capture.read.side_effect = iter([(True, frame), (False, None), (False, None),
+                                             (True, frame)])
+            reader.operations = ops
+            reader.on_frame = lambda *_: reader.stop.set() if capture.read.call_count == 4 else None
+            try:
+                reader._read()
+            finally:
+                ops.close()
+            log = (Path(directory) / 'camera-operations.log').read_text(encoding='utf-8')
+            for event in ('initial_frame_acquired', 'video_acquisition_failed', 'communication_error', 'recovered'):
+                self.assertEqual(log.count('event=' + event), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
