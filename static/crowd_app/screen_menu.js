@@ -40,3 +40,43 @@
   // Browser Back may restore this page without rerunning its scripts.
   window.addEventListener('pageshow', restoreSelection);
 })();
+
+(() => {
+  const trigger = document.getElementById('help-trigger');
+  if (!trigger) return;
+  const panel = document.getElementById('quick-help-panel');
+  const closeButton = panel.querySelector('.help-close');
+  function toggle(open) {
+    panel.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+    (open ? closeButton : trigger).focus({ preventScroll: true });
+  }
+  trigger.addEventListener('click', () => toggle(panel.hidden));
+  closeButton.addEventListener('click', () => toggle(false));
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !panel.hidden) toggle(false);
+  });
+})();
+
+(() => {
+  const menu = document.querySelector('.mobile-menu');
+  if (!menu) return;
+  const trigger = menu.querySelector('.menu-trigger');
+  const panel = document.getElementById('mobile-destinations');
+  function setOpen(open) {
+    panel.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+  }
+  trigger.addEventListener('click', () => setOpen(panel.hidden));
+  document.addEventListener('click', event => {
+    if (!menu.contains(event.target)) setOpen(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !panel.hidden) {
+      setOpen(false);
+      trigger.focus({ preventScroll: true });
+    }
+  });
+  window.matchMedia('(max-width: 767px)').addEventListener('change', () => setOpen(false));
+  window.addEventListener('pageshow', () => setOpen(false));
+})();

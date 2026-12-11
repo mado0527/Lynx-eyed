@@ -1,4 +1,4 @@
-{% load static %}
+{% load static tz %}
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -6,22 +6,33 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ライブ映像 | Lynx-eyed</title>
   <link rel="stylesheet" href="{% static 'crowd_app/home.css' %}">
-  <link rel="stylesheet" href="{% static 'crowd_app/user-ui.css' %}">
-  <link rel="stylesheet" href="{% static 'crowd_app/live.css' %}">
+  <link rel="stylesheet" href="{% static 'crowd_app/user-ui.css' %}?v=student-layout-1">
+  <link rel="stylesheet" href="{% static 'crowd_app/live.css' %}?v=student-layout-1">
   {% include 'crowd_app/communication_assets.html' %}
   <script src="{% static 'crowd_app/live.js' %}?v=locations" defer></script>
 </head>
 <body class="public-page">
-  <main class="container">
+  <main class="container live-page" data-live-page="live" data-live-interval="5">
     {% url 'home' as home_url %}
-    {% include 'crowd_app/user_header.html' with title_text='ライブ映像' subtitle_text='ラウンジの現在の様子' back_url=home_url %}
+    {% include 'crowd_app/user_header.html' with title_text='ライブ映像' subtitle_text=selected_location.name back_url=home_url back_location=True %}
     {% if selected_location %}
+    <div class="card live-card">
     <section class="live-view" aria-label="ライブ映像" data-frame-url="{% url 'live-frame' %}?location={{ selected_location.pk }}">
       <canvas hidden role="img" aria-label="ラウンジ全体のモザイク映像"></canvas>
       <p role="status" class="live-status">接続中</p>
     </section>
+    <section class="live-measurement" data-live-fragment="live-measurement" aria-label="直近の計測">
+      <h2 class="badge">直近の計測</h2>
+      {% if latest %}
+        <p><strong>{{ latest.user_count }}<span>人</span></strong> <span class="live-capacity">／ 定員{{ selected_location.capacity }}人</span></p>
+        <small>{% timezone 'Asia/Tokyo' %}<time datetime="{{ latest.recorded_at|date:'c' }}">{{ latest.recorded_at|date:'H:i' }}</time>{% endtimezone %}時点{% if latest.source == 'dummy' %}（テストデータ）{% elif latest.source == 'unknown' %}（記録元未確認）{% endif %}</small>
+      {% else %}<p>本日は未計測</p>{% endif %}
+    </section>
+    </div>
+    <a class="live-forecast-link student-destination" href="{% url 'prediction' %}?location={{ selected_location.pk }}">混雑予測グラフを見る <span aria-hidden="true">→</span></a>
     {% else %}<p>場所が未登録です。</p>{% endif %}
     <noscript>映像を表示するにはJavaScriptを有効にしてください。</noscript>
   </main>
+<script src="{% static 'crowd_app/page-live.js' %}" defer></script>
 </body>
 </html>

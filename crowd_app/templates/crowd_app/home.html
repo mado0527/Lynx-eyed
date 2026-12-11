@@ -3,11 +3,11 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 
   <title>Lynx-eyed | 現在の混雑状況</title>
-  <link rel="stylesheet" href="{% static 'crowd_app/home.css' %}?v=20261110-header-time">
-<link rel="stylesheet" href="{% static 'crowd_app/user-ui.css' %}?v=measurement-layout">{% include 'crowd_app/communication_assets.html' %}</head>
+  <link rel="stylesheet" href="{% static 'crowd_app/home.css' %}?v=mobile-menu-1">
+<link rel="stylesheet" href="{% static 'crowd_app/user-ui.css' %}?v=student-layout-1">{% include 'crowd_app/communication_assets.html' %}</head>
 <body class="public-page">
   <main class="container" data-live-page="home" data-live-interval="{% if refresh_seconds %}{{ refresh_seconds }}{% else %}5{% endif %}">
     {% include 'crowd_app/user_header.html' with is_main_menu=True title_text="現在の混雑状況" %}
@@ -59,16 +59,35 @@
       <div class="help-icon" aria-hidden="true">↗</div>
       <div><h3>AI混雑予測</h3><p>{{ forecast_summary }}</p>
         {% if summary_unverified %}<small>予測の基準にテストデータまたは記録元が未確認のデータを含みます。</small>{% endif %}
+        <a class="forecast-link" href="{% url 'prediction' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}">予測グラフを見る →</a>
       </div>
     </aside>
     <nav class="actions" aria-label="画面メニュー" data-screen-menu>
       <a href="{% url 'prediction' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}" class="action"><span aria-hidden="true">↗</span><span class="action-text">混雑予測グラフを見る</span></a>
+      <a href="{% url 'weekly' %}?from=home{% if selected_location %}&amp;location={{ selected_location.pk }}{% endif %}" class="action"><span aria-hidden="true">▦</span><span class="action-text">曜日・時限別の混雑傾向</span></a>
       <a href="{% url 'live' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}" class="action"><span aria-hidden="true">▣</span><span class="action-text">ライブ映像を見る</span></a>
-      <a href="{% url 'help' %}" class="action"><span aria-hidden="true">ⓘ</span>ヘルプ</a>
       <a href="{% url 'management' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}" class="action admin-action"><span aria-hidden="true">⚙</span>管理者ページ</a>
     </nav>
+    <div class="quick-help">
+      <button id="help-trigger" type="button" aria-expanded="false" aria-controls="quick-help-panel" aria-label="ヘルプを開く">
+        <span class="help-glyph" aria-hidden="true"></span>
+        <span class="help-hint" aria-hidden="true">ヘルプ</span>
+      </button>
+      <section id="quick-help-panel" aria-labelledby="quick-help-title" hidden>
+        <div class="help-panel-heading">
+          <h2 id="quick-help-title">混雑表示の見方</h2>
+          <button type="button" class="help-close">閉じる</button>
+        </div>
+        <dl>
+          <dt>混雑率</dt><dd>定員40人の場所に20人いれば、混雑率は50%です。</dd>
+          <dt>未計測</dt><dd>対象の時間帯に人数の記録がありません。</dd>
+          <dt>0人</dt><dd>計測した時点で、利用者がいませんでした。</dd>
+        </dl>
+        <a href="{% url 'help' %}">詳しい使い方 →</a>
+      </section>
+    </div>
   </main>
 <script src="{% static 'crowd_app/page-live.js' %}?v=measurement-layout" defer></script><script src="{% static 'crowd_app/graph_tooltips.js' %}?v=20261113-live" defer></script>
-<script src="{% static 'crowd_app/screen_menu.js' %}?v=20261029-1" defer></script>
+<script src="{% static 'crowd_app/screen_menu.js' %}?v=mobile-menu-1" defer></script>
 </body>
 </html>

@@ -1,16 +1,38 @@
 {% load static %}
-<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ title }} | Lynx-eyed</title><link rel="stylesheet" href="{% static 'crowd_app/home.css' %}"><link rel="stylesheet" href="{% static 'crowd_app/user-ui.css' %}?v=20261113-balanced-logo">{% include 'crowd_app/communication_assets.html' %}</head><body class="public-page"><main class="container">
+<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ title }} | Lynx-eyed</title><link rel="stylesheet" href="{% static 'crowd_app/home.css' %}?v=student-help-2"><link rel="stylesheet" href="{% static 'crowd_app/user-ui.css' %}?v=student-layout-1">{% include 'crowd_app/communication_assets.html' %}</head><body class="public-page"><main class="container">
 {% if page == 'weekly' %}{% url 'prediction' as user_back_url %}{% else %}{% url 'home' as user_back_url %}{% endif %}{% if page != 'help' %}{% include 'crowd_app/user_header.html' with title_text=title subtitle_text=subtitle back_url=user_back_url unimplemented=True %}{% else %}{% include 'crowd_app/user_header.html' with title_text=title subtitle_text=subtitle back_url=user_back_url %}{% endif %}
 {% if page == 'help' %}
-<div class="guide-grid">
-<section class="card guide-card"><h2>ⓘ 混雑状況の確認</h2><p>トップ画面ではDBの最新記録の人数・混雑率・最終計測日時を表示します。更新ボタンで最新記録と人数推移を再取得します。複数の場所が登録されている場合は場所を選択してください。</p><p>混雑率は利用人数 ÷ 現在の定員 × 100です。0人は0%、定員0以下は算出不可です。過去記録の保存済み混雑率は定員変更で書き換えません。</p><p>未計測は0人と異なります。記録時点の人数のため、実際の現在人数とは異なる場合があります。</p></section>
-<section class="card guide-card"><h2>↗ 混雑予測グラフ</h2><span class="unimplemented-badge">自動生成は未実装</span><p>予測画面では保存済みの未来の予測と、本日の実績を区別して表示します。予測の作成日時・生成方法は既存モデルに保存されていません。曜日別画面では実記録から平均利用者数を集計します。</p></section>
-<section class="card guide-card"><h2>▣ ライブ映像</h2><p>運用PCで「ライブ映像を見る」を開くと、モザイクをかけた映像でラウンジの様子を確認できます。</p></section>
-<section class="card guide-card"><h2>⚙ 管理者機能</h2><p>管理者ページではDjangoの認証を使用します。権限に応じて場所・カメラ・端末・混雑記録を登録、編集できます。人数を保存すると混雑率を自動計算します。</p><a href="{% url 'admin:index' %}" class="text-link">管理者ページへ →</a></section>
+<div class="guide-grid student-guide">
+  <section class="card guide-card">
+    <h2>現在の混雑状況</h2>
+    <p>選んだ場所で、直近の計測時に何人いて、定員の何％が利用されていたかを確認できます。</p>
+    <p>混雑率（％）＝ 利用人数 ÷ 定員 × 100。定員が未設定または0以下の場合は「算出不可」です。</p>
+    <p>「最終計測日時」は人数を計測した時刻です。「更新」を押しても、新しい計測が届くまでは同じ日時が表示されます。「未計測」は記録がない状態で、「0人」は計測時に利用者がいなかった記録です。</p>
+  </section>
+  <section class="card guide-card">
+    <h2>混雑予測グラフ</h2>
+    <p>「混雑予測グラフを見る」を開くと、今日の時間帯ごとの計測人数と、この後の混雑の見込みが分かります。</p>
+    <p>緑の線は1時間ごとの実測平均です。実測がない時間帯にテストデータがあると、その平均も緑の線に含まれます。各点の詳細で区別できます。</p>
+    <p>青の点は予測人数です。時間帯が始まった後も、事前に記録された予測を緑の点と比較できます。</p>
+  </section>
+  <section class="card guide-card">
+    <h2>曜日・時限別の混雑傾向</h2>
+    <p>「曜日・時限別の混雑傾向」では、選んだ場所が普段どのくらい混んでいるか分かります。</p>
+    <p>例えば曜日を「月曜日」、時間帯を「2限」にすると、過去の月曜2限の平均利用人数を確認できます。</p>
+  </section>
+  <section class="card guide-card">
+    <h2>ライブ映像</h2>
+    <p>「ライブ映像を見る」を開くと、選んだ場所の利用状況をモザイク付きの映像で確認できます。</p>
+    <p>映像が届いている間は「配信中」と表示されます。配信が途切れると映像が消えて「映像を取得できません」と表示され、復帰すると自動で再開します。</p>
+  </section>
+  <section class="card guide-card guide-admin">
+    <h2>管理者ページ</h2>
+    <p>場所やカメラの管理状況を確認する、管理者向けの画面です。</p>
+  </section>
 </div>
 {% else %}
 <section class="card placeholder-card"><h2>{{ panel_title }}</h2><div class="placeholder-area {% if page == 'live' %}video-area{% endif %}"><span class="placeholder-icon" aria-hidden="true">{% if page == 'live' %}▣{% else %}↗{% endif %}</span><strong>未実装</strong><p>{{ message }}</p></div></section>
 <aside class="help"><div class="help-icon" aria-hidden="true">ⓘ</div><div><h3>{% if page == 'live' %}カメラ情報{% elif page == 'weekly' %}週間傾向{% else %}予測のポイント{% endif %}</h3><p>未実装のため、結果や稼働状態は表示できません。</p></div></aside>
 {% endif %}
-<nav class="actions subpage-actions">{% if page == 'prediction' %}<a class="action primary" href="{% url 'weekly' %}">曜日ごとのグラフを見る</a>{% endif %}<a class="action" href="{% url 'home' %}">トップ画面に戻る</a></nav>
+<nav class="{% if page == 'help' %}guide-return{% else %}actions subpage-actions{% endif %}">{% if page == 'prediction' %}<a class="action primary" href="{% url 'weekly' %}">曜日ごとのグラフを見る</a>{% endif %}<a class="action" href="{% url 'home' %}">トップ画面に戻る</a></nav>
 </main></body></html>

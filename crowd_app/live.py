@@ -1,10 +1,12 @@
+from datetime import datetime, time
+from django.utils import timezone
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 
 from .live_frames import read_frame
-from .models import LocationMaster
+from .models import CrowdLog, LocationMaster
 
 
 @never_cache
@@ -15,8 +17,14 @@ def live_page(request):
     selected = next((loc for loc in locations if str(loc.pk) == key), None)
     if key is not None and selected is None:
         return HttpResponse('場所が見つかりません。', status=404)
-    return render(request, 'crowd_app/live.html', dict(locations=locations,
-                  selected_location=selected or next(iter(locations), None)))
+    selected = selected or next(iter(locations), None)
+    latest = None
+    if selected:
+        now = timezone.now()
+        start = timezone.make_aware(datetime.combine(timezone.localdate(now), time.min))
+        latest = CrowdLog.objects.filter(location=selected, recorded_at__range=(start, now),
+                                         user_count__gte=0).order_by('-recorded_at', '-pk').first()
+    return render(request, 'crowd_app/live.html', {'selected_location': selected, 'latest': latest})
 
 
 @never_cache

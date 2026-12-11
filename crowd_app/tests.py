@@ -387,11 +387,11 @@ class MockupScreenTests(TestCase):
             response = self.client.get(reverse(name), HTTP_HOST='localhost')
             self.assertEqual(response.status_code, 200)
             if name == 'prediction':
-                self.assertContains(response, '予測データがありません')
+                self.assertContains(response, '予測データなし')
             elif name == 'live':
                 self.assertContains(response, '場所が未登録です')
             elif name == 'help':
-                self.assertContains(response, '未実装')
+                self.assertNotContains(response, '自動生成は未実装')
             self.assertContains(response, 'name="viewport"')
         self.assertContains(self.client.get(reverse('prediction')), reverse('weekly'))
         self.assertContains(self.client.get('/'), reverse('prediction'))
@@ -434,6 +434,21 @@ class WeeklyGraphTests(TestCase):
         return CrowdLog.objects.create(location=location or self.location, user_count=count,
             recorded_at=timezone.make_aware(datetime.combine(day, time(12, minute))))
 
+    def test_weekly_back_link_returns_to_entry_page_with_location(self):
+        location = LocationMaster.objects.create(name='232', capacity=40)
+        for page, query, label in [
+            ('home', 'from=home&amp;', 'トップへ戻る'),
+            ('prediction', '', '混雑予測グラフへ戻る'),
+        ]:
+            with self.subTest(page=page):
+                entry = self.client.get(reverse(page), {'location': location.pk})
+                href = f"{reverse('weekly')}?{query}location={location.pk}"
+                self.assertContains(entry, f'href="{href}"')
+                weekly = self.client.get(href.replace('&amp;', '&'))
+                back = f'{reverse(page)}?location={location.pk}'
+                self.assertContains(weekly, f'href="{back}" aria-label="{label}"')
+                self.assertEqual(self.client.get(back).context['selected_location'], location)
+
     def test_time_grid_uses_observations_and_preserves_saved_summaries(self):
         from .models import DayOfWeekSummaryLog
         month = timezone.make_aware(datetime.combine(self.today.replace(day=1), datetime.min.time()))
@@ -443,7 +458,7 @@ class WeeklyGraphTests(TestCase):
         before = list(DayOfWeekSummaryLog.objects.values())
         response = self.client.get(reverse('weekly'))
         self.assertEqual(response.context['time_rows'][2]['cells'][0]['average'], Decimal('12.0'))
-        self.assertContains(response, '時間帯別の混雑傾向')
+        self.assertContains(response, '曜日・時限別の混雑傾向')
         self.assertNotContains(response, '保存済み曜日別集計')
         self.assertEqual(list(DayOfWeekSummaryLog.objects.values()), before)
 
@@ -529,6 +544,30 @@ class PredictionGraphTests(TestCase):
         return CrowdLog.objects.create(location=location or self.location, source=source,
             user_count=count, recorded_at=self.now - timedelta(minutes=minutes))
 
+    def test_recorded_hour_without_saved_forecast_shows_labelled_historical_reference(self):
+        self.observe(18, hour=10)
+        self.camera(10, minutes=120, source='dummy')
+        result = self.client.get(reverse('prediction'))
+        self.assertEqual([point['count'] for point in result.context['forecast_points']], [18])
+        self.assertContains(result, '白抜きは過去平均の参考値')
+        self.assertContains(result, '参考値：18')
+        self.assertIsNone(result.context['peak'])
+
+    def test_started_hour_keeps_last_advance_forecast_beside_measurement(self):
+        from .models import PredictionRun
+        target = self.now.replace(minute=0, second=0, microsecond=0)
+        for minutes, count in [(-30, 24), (-5, 12), (0, 99)]:
+            run = PredictionRun.objects.create(location=self.location, run_key=str(minutes),
+                                               generated_at=target + timedelta(minutes=minutes))
+            CrowdPrediction.objects.create(location=self.location, run=run, predicted_at=target,
+                                           expected_count=count)
+        CrowdLog.objects.create(location=self.location, source='camera', user_count=10, recorded_at=target)
+        result = self.client.get(reverse('prediction'))
+        self.assertEqual([(p['at'], p['count']) for p in result.context['forecast_points']], [(target, 12)])
+        self.assertEqual([(p['at'], p['count']) for p in result.context['actual_points']], [(target, 10)])
+        self.assertContains(result, '時点の予測')
+        self.assertIsNone(result.context['peak'])
+
     def test_new_camera_readings_change_forecast_without_writes_on_view(self):
         self.observe(10, hour=11)
         self.observe(20, hour=13)
@@ -543,7 +582,7 @@ class PredictionGraphTests(TestCase):
         second = self.client.get(reverse('prediction'))
         self.assertEqual(second.context['predictions'][0].expected_count, 20)
         self.assertEqual(second.context['camera_sample_count'], 2)
-        self.assertContains(second, 'カメラ実測2件で補正')
+        self.assertContains(second, '<strong>13時台</strong> <span>約20人</span>', html=True)
         self.assertNotContains(second, 'http-equiv="refresh"')
         self.assertContains(second, 'data-live-interval="5"')
         self.assertEqual(list(CrowdLog.objects.values()), before)
@@ -561,9 +600,12 @@ class PredictionGraphTests(TestCase):
             evening = self.client.get(reverse('prediction'))
         self.assertEqual(len(evening.context['day_predictions']), 8)
         self.assertEqual(evening.context['predictions'], [])
-        self.assertTrue(evening.context['forecast_path'])
-        self.assertContains(evening, '比較用の過去平均')
-        self.assertNotContains(evening, '対象期間のデータが存在しません')
+        for page in (response, evening):
+            self.assertEqual([point['at'].hour for point in page.context['forecast_points']], list(range(9, 17)))
+            self.assertEqual([tick['label'] for tick in page.context['ticks']], [f'{h}:00' for h in range(9, 17)])
+        self.assertTrue(evening.context['has_reference'])
+        self.assertNotContains(evening, '比較用の過去平均')
+        self.assertContains(evening, '本日の実測はまだありません')
 
     def test_past_comparison_is_not_adjusted_with_later_camera_data(self):
         self.observe(10, hour=11)
@@ -578,7 +620,7 @@ class PredictionGraphTests(TestCase):
         self.assertTrue(second.context['day_predictions'][0].is_past)
         self.assertEqual(second.context['day_predictions'][0].camera_sample_count, 0)
         self.assertEqual(second.context['predictions'][0].expected_count, 20)
-        self.assertContains(second, '事前に保存した予測値ではありません')
+        self.assertNotContains(second, '比較用の過去平均')
 
     def test_actuals_use_only_today_camera_and_largest_id_at_same_time(self):
         zero = self.camera(0, minutes=120)
@@ -592,10 +634,10 @@ class PredictionGraphTests(TestCase):
         before = list(CrowdLog.objects.order_by('pk').values())
         response = self.client.get(reverse('prediction'))
         self.assertEqual(response.context['actuals'], [zero, newest])
-        self.assertEqual([p['count'] for p in response.context['actual_points']], [0, 10])
+        self.assertEqual([p['count'] for p in response.context['actual_points'] if p['record'].source == 'camera'], [0, 10])
         self.assertIn(' C ', response.context['actual_path'])
         self.assertContains(response, 'class="actual-line"')
-        self.assertContains(response, 'カメラ実測のみ表示しています')
+        self.assertContains(response, '本日の実測')
         self.assertEqual(list(CrowdLog.objects.order_by('pk').values()), before)
 
     def test_actual_and_forecast_share_full_day_axis_and_count_scale(self):
@@ -613,14 +655,15 @@ class PredictionGraphTests(TestCase):
         self.assertTrue(all(0 <= p['left'] <= 100 and 0 <= p['top'] <= 100 for p in points))
 
     def test_missing_forecast_hours_are_not_filled_or_connected(self):
-        self.observe(0, hour=9)
-        self.observe(20, hour=11)
+        self.observe(0, hour=13)
+        self.observe(20, hour=15)
         response = self.client.get(reverse('prediction'))
-        self.assertEqual([timezone.localtime(p.predicted_at).hour for p in response.context['day_predictions']], [9, 11])
+        self.assertEqual([timezone.localtime(p.predicted_at).hour for p in response.context['day_predictions']], [13, 15])
         self.assertEqual(response.context['forecast_path'].count('M '), 2)
         self.assertNotIn(' C ', response.context['forecast_path'])
-        self.assertEqual(response.context['actual_points'], [])
-        self.assertContains(response, '本日のカメラ実測データはまだありません')
+        self.assertFalse(response.context['actual_path'])
+        self.assertContains(response, '本日の実測はまだありません')
+        self.assertNotContains(response, '表示例を含む')
 
     def test_hourly_actuals_average_valid_zero_and_mark_current_hour_partial(self):
         for count, minutes in ((0, 60), (6, 50), (12, 1), (10, 0)):
@@ -629,13 +672,13 @@ class PredictionGraphTests(TestCase):
         before = list(CrowdLog.objects.order_by('pk').values())
         response = self.client.get(reverse('prediction'))
         self.assertEqual(len(response.context['actuals']), 4)
-        hourly = response.context['hourly_actuals']
+        hourly = [row for row in response.context['hourly_actuals'] if row.source == 'camera']
         self.assertEqual([timezone.localtime(row.recorded_at).hour for row in hourly], [11, 12])
         self.assertEqual([row.user_count for row in hourly], [6, 10])
         self.assertEqual([row.sample_count for row in hourly], [3, 1])
         self.assertEqual([row.is_partial for row in hourly], [False, True])
-        self.assertEqual(len(response.context['actual_points']), 2)
-        self.assertContains(response, 'カメラ実測（時間帯平均）')
+        self.assertEqual(sum(p['record'].source == 'camera' for p in response.context['actual_points']), 2)
+        self.assertContains(response, '本日の実測')
         self.assertContains(response, '実測平均：6.0人')
         self.assertContains(response, '計測済み分の平均')
         self.assertEqual(list(CrowdLog.objects.order_by('pk').values()), before)
@@ -644,8 +687,8 @@ class PredictionGraphTests(TestCase):
         self.camera(0, minutes=120)  # 10:00 JST
         self.camera(20, minutes=0)  # 12:00 JST
         response = self.client.get(reverse('prediction'))
-        self.assertEqual([timezone.localtime(row.recorded_at).hour for row in response.context['hourly_actuals']], [10, 12])
-        self.assertEqual([point['count'] for point in response.context['actual_points']], [0, 20])
+        self.assertEqual([timezone.localtime(row.recorded_at).hour for row in response.context['hourly_actuals'] if row.source == 'camera'], [10, 12])
+        self.assertEqual([point['count'] for point in response.context['actual_points'] if point['record'].source == 'camera'], [0, 20])
         self.assertEqual(response.context['actual_path'].count('M '), 2)
         self.assertNotIn(' C ', response.context['actual_path'])
 
@@ -712,7 +755,7 @@ class PredictionGraphTests(TestCase):
         self.assertEqual(first.context['predictions'][0].expected_count, 22.5)
         self.assertEqual(second.context['predictions'][0].expected_count, 25)
         self.assertEqual(second.context['camera_sample_count'], 2)
-        self.assertContains(second, 'ダミーまたは記録元が未確認')
+        self.assertContains(second, 'テスト用または記録元が未確認')
 
     def test_average_uses_matching_location_weekday_hour_and_past_days(self):
         self.observe(0)
@@ -740,7 +783,7 @@ class PredictionGraphTests(TestCase):
         response = self.client.get(reverse('prediction'))
         self.assertEqual(response.context['predictions'], [])
         self.assertEqual(response.context['forecast_path'], '')
-        self.assertContains(response, '対象期間のデータが存在しません')
+        self.assertContains(response, '予測データなし')
 
     def test_zero_is_valid_and_request_does_not_write_records(self):
         self.observe(0)

@@ -4,7 +4,8 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.core.exceptions import PermissionDenied
 from .calculations import calculate_crowd_rate
 
-from .models import CrowdLog, LocationMaster, DeviceInfo, CameraInfo
+from django.db.models import F
+from .models import CrowdPrediction, CrowdLog, LocationMaster, DeviceInfo, CameraInfo
 from .prediction_chart import chart_series
 from .average_forecast import hourly_averages
 from .forecast_summary import summary_for
@@ -43,73 +44,73 @@ def prediction_graph(request):
     predictions = [row for row in day_predictions if row.predicted_at > now]
     actuals = []
     hourly_actuals = []
-    displayed_records = []
+    saved_by_target = {}
+
+
     if selected:
         zone = timezone.get_current_timezone()
         start = timezone.make_aware(datetime.combine(today, time.min), zone)
         end = timezone.make_aware(datetime.combine(today + timedelta(days=1), time.min), zone)
-        allowed_sources = ('camera', 'dummy') if is_preview else ('camera',)
-        records = CrowdLog.objects.filter(location=selected, source__in=allowed_sources, user_count__gte=0,
+        history = CrowdPrediction.objects.filter(
+            location=selected, run__location=selected, predicted_at__gte=start,
+            predicted_at__lte=now, run__generated_at__lt=F('predicted_at'),
+        ).order_by('predicted_at', '-run__generated_at', '-pk').values_list(
+            'predicted_at', 'expected_count', 'run__generated_at')
+        for target, count, issued in history:
+            if target not in saved_by_target:
+                saved_by_target[target] = SimpleNamespace(
+                    predicted_at=target, expected_count=float(count), issued_at=issued)
+        sources = ('camera',) if is_preview else ('camera', 'dummy')
+        records = CrowdLog.objects.filter(location=selected, source__in=sources, user_count__gte=0,
             recorded_at__gte=start, recorded_at__lt=end, recorded_at__lte=now).order_by('recorded_at', 'log_id')
-        # Keep the largest ID at an identical timestamp; duplicate x values
-        # must not create misleading vertical connections or interpolation errors.
-        records = list({(row.source, row.recorded_at): row for row in records}.values())
-        actuals = [row for row in records if row.source == 'camera']
+        unique = {(row.source, row.recorded_at): row for row in records}
+        actuals = [row for row in unique.values() if row.source == 'camera']
         buckets = {}
-        for row in records:
+        for row in unique.values():
             hour = timezone.localtime(row.recorded_at, zone).replace(minute=0, second=0, microsecond=0)
-            buckets.setdefault(hour, {'camera': [], 'dummy': []})[row.source].append(row)
-        for hour, sources in sorted(buckets.items()):
-            # A real measurement (including zero) takes precedence for the
-            # whole hour. Never average synthetic values into observed values.
-            source = 'camera' if sources['camera'] else 'dummy'
-            adopted = sources[source]
-            displayed_records.extend(adopted)
+            buckets.setdefault(hour, {}).setdefault(row.source, []).append(row.user_count)
+        for hour, groups in buckets.items():
+            source = 'camera' if 'camera' in groups else 'dummy'
+            counts = groups[source]
+
             hourly_actuals.append(SimpleNamespace(recorded_at=hour,
-                user_count=round(sum(row.user_count for row in adopted) / len(adopted), 1),
-                sample_count=len(adopted), source=source,
+                user_count=round(sum(counts) / len(counts), 1), sample_count=len(counts), source=source,
                 period_end=hour + timedelta(hours=1), is_partial=hour + timedelta(hours=1) > now))
-        if not is_preview:
-            # Temporary display data only: never persist or use for forecast correction.
-            occupied_hours = {row.recorded_at.hour for row in hourly_actuals}
-            demo_ratios = (0.15, 0.25, 0.40, 0.75, 0.85, 0.55, 0.35, 0.45, 0.25, 0.10)
-            capacity = max(0, selected.capacity or 0)
-            for hour, ratio in enumerate(demo_ratios, start=9):
-                at = timezone.make_aware(datetime.combine(today, time(hour)), zone)
-                if at > now or hour in occupied_hours:
-                    continue
-                hourly_actuals.append(SimpleNamespace(recorded_at=at,
-                    user_count=round(capacity * ratio), sample_count=1, source='dummy',
-                    period_end=at + timedelta(hours=1), is_partial=at + timedelta(hours=1) > now))
-            hourly_actuals.sort(key=lambda row: row.recorded_at)
-    times = ([timezone.localtime(row.predicted_at) for row in day_predictions] +
-             [timezone.localtime(row.recorded_at) for row in hourly_actuals])
+
+    reference_rows = [
+        row for row in day_predictions
+        if row.is_past and row.predicted_at not in saved_by_target
+    ]
+    chart_predictions = sorted([*saved_by_target.values(), *reference_rows, *predictions],
+                               key=lambda row: row.predicted_at)
+    times = ([timezone.localtime(row.predicted_at) for row in chart_predictions] +
+             [row.recorded_at for row in hourly_actuals])
     start_hour = min((at.hour for at in times), default=9)
     end_hour = max((math.ceil(at.hour + at.minute / 60 + at.second / 3600 + at.microsecond / 3_600_000_000)
                     for at in times), default=18)
     end_hour = max(end_hour, start_hour + 1)
-    max_count = max([40] + [row.expected_count for row in day_predictions] + [row.user_count for row in hourly_actuals])
+    max_count = max([40] + [row.expected_count for row in chart_predictions] + [row.user_count for row in hourly_actuals])
     step = max(10, math.ceil(max_count / 4 / 10) * 10)
     ceiling = step * 4
-    forecast_points, forecast_path = chart_series(day_predictions, 'predicted_at', 'expected_count', start_hour, end_hour,
-                                                  ceiling, max_gap_seconds=3600)
-    actual_points, actual_path = chart_series(hourly_actuals, 'recorded_at', 'user_count', start_hour, end_hour, ceiling,
-                                             max_gap_seconds=3600)
+    def series(rows, timestamp, count):
+        return chart_series(rows, timestamp, count, start_hour, end_hour, ceiling, max_gap_seconds=3600)
+
+    forecast_points, forecast_path = series(chart_predictions, 'predicted_at', 'expected_count')
+    actual_points, actual_path = series(hourly_actuals, 'recorded_at', 'user_count')
     label_stride = math.ceil((end_hour - start_hour) / 4)
     ticks = [{'left': (hour - start_hour) / (end_hour - start_hour) * 100,
               'label': f'{hour}:00', 'compact': hour in (start_hour, end_hour) or
               (index % label_stride == 0 and end_hour - hour >= label_stride)}
              for index, hour in enumerate(range(start_hour, end_hour + 1))]
-    peak = max(day_predictions, key=lambda row: row.expected_count) if day_predictions else None
+    peak = max(predictions, key=lambda row: row.expected_count, default=None)
     return render(request, 'crowd_app/prediction.html', {
         'selected_location': selected, 'invalid_location': invalid_location,
         'today': today, 'now': now, 'forecast_points': forecast_points, 'forecast_path': forecast_path,
+        'has_reference': bool(reference_rows),
         'is_preview': is_preview, 'invalid_preview': invalid_preview,
         'period_label': '表示日' if is_preview else '本日',
         'day_predictions': day_predictions, 'actual_points': actual_points, 'actual_path': actual_path,
-        'actuals': actuals, 'hourly_actuals': hourly_actuals,
-        'has_dummy_actuals': any(row.source == 'dummy' for row in hourly_actuals),
-        'display_record_count': sum(row.sample_count for row in hourly_actuals),
+        'actuals': actuals, 'hourly_actuals': hourly_actuals, 'includes_tests': any(row.source == 'dummy' for row in hourly_actuals),
         'ticks': ticks,
         'y_ticks': [step * index for index in range(4, -1, -1)], 'peak': peak,
         'predictions': predictions,
@@ -153,7 +154,10 @@ def weekly_graph(request):
             'location': selected.name if selected else '場所未登録',
             'notice': ('場所の指定が無効です。登録済みの場所を表示しています。' if invalid_location else '') +
                       ('期間の指定が無効です。直近4週間を表示しています。' if invalid_period else '')})
+    from_home = request.GET.get('from') == 'home'
     return render(request, 'crowd_app/weekly.html', {
+        'back_page': 'home' if from_home else 'prediction',
+        'back_label': 'トップへ戻る' if from_home else '混雑予測グラフへ戻る',
         **weekday_time_grid(selected, start_date, today, now, SCHOOL_PERIODS),
         'locations': locations, 'selected_location': selected, 'periods': periods,
         'period': days, 'start_date': start_date, 'end_date': today,

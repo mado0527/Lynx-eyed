@@ -2,6 +2,15 @@
 {% if is_main_menu %}
 <header class="main-menu-header">
 <div class="brand"><h1 class="brand-heading"><img class="brand-logo" src="{% static 'crowd_app/lynx-eyed-logo.png' %}" alt="Lynx-eyed" width="320" height="86"></h1></div>
+<div class="mobile-menu">
+  <button class="menu-trigger" type="button" aria-expanded="false" aria-controls="mobile-destinations"><span aria-hidden="true">☰</span> メニュー</button>
+  <nav id="mobile-destinations" aria-label="画面メニュー" hidden>
+    <a href="{% url 'prediction' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}">混雑予測グラフ</a>
+    <a href="{% url 'weekly' %}?from=home{% if selected_location %}&amp;location={{ selected_location.pk }}{% endif %}">曜日・時限別の混雑傾向</a>
+    <a href="{% url 'live' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}">ライブ映像</a>
+    <a class="menu-admin" href="{% url 'management' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}">管理者ページ</a>
+  </nav>
+</div>
 <div class="header-refresh">
   <div class="measurement-info">
     <div class="last-measured" data-live-fragment="last-measured">

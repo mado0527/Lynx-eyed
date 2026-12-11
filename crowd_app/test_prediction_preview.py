@@ -23,7 +23,7 @@ class PredictionPreviewTests(TestCase):
     def preview(self, day='2026-11-10'):
         return self.client.get('/prediction-graph/', {'location': self.location.pk, 'preview_date': day})
 
-    def test_preview_uses_saved_dummy_only_in_hours_without_camera_and_never_writes(self):
+    def test_preview_excludes_saved_dummy_and_never_writes(self):
         for hour, count in ((9, 24), (10, 26), (11, 99), (12, 4)):
             self.record(count, hour=hour)
         self.record(0, hour=11, minute=30, source='camera')
@@ -41,40 +41,45 @@ class PredictionPreviewTests(TestCase):
         response = self.preview()
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.context['is_preview'])
-        self.assertTrue(response.context['has_dummy_actuals'])
+
         hourly = response.context['hourly_actuals']
-        self.assertEqual([row.user_count for row in hourly], [24, 26, 0, 4, 22])
-        self.assertEqual([row.source for row in hourly], ['dummy', 'dummy', 'camera', 'dummy', 'camera'])
-        self.assertEqual(response.context['display_record_count'], 6)
+        self.assertEqual([row.user_count for row in hourly], [0, 22])
+        self.assertEqual([row.source for row in hourly], ['camera', 'camera'])
+        self.assertEqual(len(response.context['actuals']), 3)
         self.assertEqual(response.context['camera_sample_count'], 0)
         self.assertTrue(all(row.camera_sample_count == 0 for row in response.context['day_predictions']))
         self.assertContains(response, '試用表示：2026/11/10')
-        self.assertContains(response, '計測値（テスト含む・時間帯平均）')
-        self.assertContains(response, 'テスト平均：24.0人')
+        self.assertContains(response, '表示日の実測')
+        self.assertNotContains(response, 'example-dot')
         self.assertContains(response, '実測平均：0.0人')
         self.assertNotContains(response, '本日の')
         self.assertNotContains(response, 'http-equiv="refresh"')
         self.assertEqual(list(CrowdLog.objects.order_by('pk').values()), before)
         self.assertEqual(list(CrowdPrediction.objects.order_by('pk').values()), predictions_before)
 
-    def test_normal_screen_uses_temporary_values_without_writing_saved_dummy(self):
+    def test_normal_screen_shows_saved_test_points(self):
         self.record(25, day=11)
+        self.record(10, day=11, hour=10)
         before = list(CrowdLog.objects.values())
         response = self.client.get('/prediction-graph/', {'location': self.location.pk})
         self.assertFalse(response.context['is_preview'])
-        self.assertTrue(response.context['has_dummy_actuals'])
-        self.assertEqual([row.user_count for row in response.context['hourly_actuals']], [6, 10, 16, 31])
+
+        self.assertTrue(response.context['includes_tests'])
         self.assertTrue(all(point['at'] <= response.context['now'] for point in response.context['actual_points']))
-        self.assertContains(response, 'テストデータ')
+        self.assertContains(response, '本日の実測はまだありません')
+        self.assertEqual([p['count'] for p in response.context['actual_points']], [25, 10])
+        self.assertContains(response, 'chart-dot actual-dot', count=2)
         self.assertEqual(list(CrowdLog.objects.values()), before)
 
     def test_temporary_values_do_not_override_camera_zero(self):
+        self.record(10, day=11, hour=10)
         self.record(0, day=11, hour=10, source='camera')
         response = self.client.get('/prediction-graph/', {'location': self.location.pk})
         hourly = {row.recorded_at.hour: row for row in response.context['hourly_actuals']}
         self.assertEqual(hourly[10].source, 'camera')
         self.assertEqual(hourly[10].user_count, 0)
-        self.assertEqual(hourly[9].source, 'dummy')
+        self.assertNotIn(9, hourly)
+        self.assertFalse(response.context['includes_tests'])
 
     def test_invalid_or_future_preview_falls_back_to_today_with_notice(self):
         for value in ('invalid', '2026-11-31', '20261110', '2026-11-11', '2026-11-12', ''):

@@ -22,3 +22,17 @@
 .live-status::before { content: ''; width: .6em; height: .6em; border-radius: 50%; background: #a8b5c4; }
 .live-view canvas:not([hidden]) + .live-status { position: absolute; top: .75rem; left: .75rem; }
 .live-view canvas:not([hidden]) + .live-status::before { background: #6ee7b7; }
+
+.live-page .live-card { min-height: 0; padding: 0; overflow: hidden; }
+.live-card .live-view { border-radius: 0; }
+.live-measurement { padding: clamp(16px, 3vw, 26px); }
+.live-measurement .badge { margin: 0 0 8px; padding: 4px 10px; background: #eff6ff; color: #1d4ed8; font-size: .8125rem; }
+.live-measurement p { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem; margin: 0; color: #172b46; }
+.live-measurement strong { font-size: 2rem; line-height: 1.25; }
+.live-measurement strong span { font-size: 1rem; margin-left: .15em; }
+.live-capacity, .live-measurement small { color: #475569; }
+.live-measurement small { display: block; margin-top: 4px; }
+@media (max-width: 767px) {
+  .container.live-page { padding-inline: 12px; }
+}
+.live-page .live-forecast-link { margin-top: 16px; }

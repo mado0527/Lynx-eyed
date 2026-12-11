@@ -1,8 +1,8 @@
 {% load static %}
 <!DOCTYPE html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>時間帯別の混雑傾向 | Lynx-eyed</title><link rel="stylesheet" href="{% static 'crowd_app/weekly.css' %}?v=20261008-2"><link rel="stylesheet" href="{% static 'crowd_app/weekly-tendencies.css' %}?v=20261113-motion"><link rel="stylesheet" href="{% static 'crowd_app/user-ui.css' %}?v=20261113-balanced-logo">{% include 'crowd_app/communication_assets.html' %}</head>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>曜日・時限別の混雑傾向 | Lynx-eyed</title><link rel="stylesheet" href="{% static 'crowd_app/weekly.css' %}?v=20261008-2"><link rel="stylesheet" href="{% static 'crowd_app/weekly-tendencies.css' %}?v=student-layout-1"><link rel="stylesheet" href="{% static 'crowd_app/user-ui.css' %}?v=student-layout-1">{% include 'crowd_app/communication_assets.html' %}</head>
 <body class="public-page"><main class="weekly-page tendencies-page">
-{% url 'prediction' as user_back_url %}{% include 'crowd_app/user_header.html' with title_text="時間帯別の混雑傾向" header_kind="weekly" back_url=user_back_url back_location=True back_label="混雑予測グラフへ戻る" %}
+{% url back_page as user_back_url %}{% include 'crowd_app/user_header.html' with title_text="曜日・時限別の混雑傾向" header_kind="weekly" back_url=user_back_url back_location=True back_label=back_label %}
 <section class="graph-card" aria-labelledby="tendencies-heading">
 <h2 id="tendencies-heading">いつ利用しますか？</h2>
 <form id="tendency-filters" data-endpoint="{% url 'weekly' %}">
@@ -24,5 +24,5 @@
 <p id="source-detail"></p></div></details>
 </article></div><noscript><p class="notice">選択結果の表示にはJavaScriptを有効にしてください。</p></noscript>
 </section>
-<a class="home-button" href="{% url 'home' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}">現在の混雑状況を見る</a>
+<a class="home-button student-destination" href="{% url 'home' %}{% if selected_location %}?location={{ selected_location.pk }}{% endif %}">現在の混雑状況を見る</a>
 </main><script src="{% static 'crowd_app/weekly-tendencies.js' %}?v=20261113-motion" defer></script></body></html>
